@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0A1628"/>
+  <rect x="40" y="40" width="432" height="432" rx="76" fill="#0D2147" stroke="#C9A84C" stroke-width="10"/>
+  <rect x="112" y="138" width="288" height="236" rx="20" fill="#FFFFFF"/>
+  <path d="M112 158c0-11 9-20 20-20h248c11 0 20 9 20 20v36H112v-36z" fill="#CBD300"/>
+  <rect x="148" y="226" width="160" height="20" rx="6" fill="#0A1628"/>
+  <rect x="148" y="264" width="120" height="16" rx="5" fill="#1A3A6B"/>
+  <rect x="148" y="296" width="96" height="14" rx="5" fill="#C9A84C"/>
+  <circle cx="348" cy="272" r="32" fill="#EEF2F7" stroke="#0A1628" stroke-width="5"/>
+  <text x="256" y="106" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="36" fill="#C9A84C" letter-spacing="4">KSG</text>
+</svg>

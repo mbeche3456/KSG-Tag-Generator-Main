@@ -14,6 +14,16 @@
 
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
+<meta name="apple-mobile-web-app-title" content="KSG Tags">
+
+<meta name="theme-color" content="#0A1628">
+
+<link rel="manifest" href="/manifest.webmanifest">
+
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+
 <title>KSG Tag Generator System</title>
 <meta name="description" content="Official ID tag generation, management, bulk import, and PDF/PNG export system for Kenya School of Government.">
 <meta property="og:title" content="KSG Tag Generator System">
@@ -1954,6 +1964,216 @@
 
   }
 
+  .pwa-install-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 600;
+    transition: all 0.2s ease;
+  }
+
+  .pwa-install-btn.visible {
+    display: inline-flex;
+  }
+
+  .pwa-install-btn--topbar {
+    width: auto !important;
+    padding: 0 12px !important;
+    font-size: 13px;
+    background: linear-gradient(135deg, rgba(201,168,76,0.18), rgba(201,168,76,0.08));
+    color: var(--ksg-navy);
+    border-color: rgba(201,168,76,0.55) !important;
+  }
+
+  body.dark .pwa-install-btn--topbar {
+    color: var(--ksg-gold-light);
+    border-color: rgba(201,168,76,0.45) !important;
+  }
+
+  .pwa-install-btn--auth {
+    width: 100%;
+    margin-top: 14px;
+    padding: 11px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(201,168,76,0.55);
+    background: rgba(201,168,76,0.14);
+    color: var(--ksg-gold-light);
+    font-size: 14px;
+  }
+
+  .pwa-install-btn--auth:hover {
+    background: rgba(201,168,76,0.24);
+  }
+
+  #offline-banner {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    z-index: 9998;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: #92400E;
+    color: #FEF3C7;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+  }
+
+  #offline-banner.visible {
+    display: inline-flex;
+  }
+
+  .ios-install-steps {
+    margin: 10px 0 4px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .dash-install-card {
+    margin-top: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 18px 22px;
+    border: 1px solid rgba(201,168,76,0.38);
+    background: linear-gradient(135deg, rgba(13,33,71,0.04), rgba(201,168,76,0.09));
+  }
+
+  .dash-install-card.hidden-installed {
+    display: none;
+  }
+
+  .dash-install-info {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .dash-install-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    object-fit: cover;
+    border: 1px solid rgba(201,168,76,0.45);
+    flex-shrink: 0;
+  }
+
+  .dash-install-title {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--ksg-dark);
+  }
+
+  .dash-install-sub {
+    font-size: 13px;
+    color: var(--ksg-gray);
+    margin-top: 2px;
+  }
+
+  .dash-install-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .install-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    padding: 24px;
+  }
+
+  .install-hero-left {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .install-app-icon {
+    width: 72px;
+    height: 72px;
+    border-radius: 16px;
+    object-fit: cover;
+    border: 2px solid rgba(201,168,76,0.5);
+    box-shadow: 0 8px 20px rgba(10,22,40,0.16);
+    flex-shrink: 0;
+  }
+
+  .install-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(201,168,76,0.16);
+    color: #8A6914;
+    margin-bottom: 6px;
+  }
+
+  .install-status-badge.installed {
+    background: rgba(46,204,113,0.16);
+    color: #16794B;
+  }
+
+  body.dark .dash-install-title {
+    color: #F3F6FB;
+  }
+
+  body.dark .install-status-badge {
+    color: var(--ksg-gold-light);
+  }
+
+  body.dark .install-status-badge.installed {
+    color: #6EE7B7;
+  }
+
+  .install-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 18px;
+    margin-top: 20px;
+  }
+
+  .install-platform-card {
+    padding: 20px;
+  }
+
+  .install-platform-card h3 {
+    font-size: 16px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .install-platform-card ol {
+    margin-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--ksg-gray);
+  }
+
 </style>
 
 </head>
@@ -2088,6 +2308,8 @@
 
     </div>
 
+    <button type="button" class="pwa-install-btn pwa-install-btn--auth" id="pwa-install-auth-btn" onclick="installPWAApp()"><span>📲</span><span>Install KSG Tags App</span></button>
+
   </div>
 
   </div>
@@ -2158,6 +2380,8 @@
 
           <button class="nav-item" onclick="gotoPage('logs', this)"><span class="nav-icon">📝</span> Activity Logs</button>
 
+          <button class="nav-item" id="nav-install-app" onclick="gotoPage('install', this)"><span class="nav-icon">📲</span> Install App</button>
+
         </div>
 
       </nav>
@@ -2209,6 +2433,8 @@
           <button class="topbar-btn" onclick="toggleDark()" id="dark-btn" title="Dark mode">🌙</button>
 
           <button class="topbar-btn" onclick="gotoPage('generate', document.querySelectorAll('.nav-item')[1])">➕</button>
+
+          <button type="button" class="topbar-btn pwa-install-btn pwa-install-btn--topbar" id="pwa-install-topbar-btn" onclick="installPWAApp()" title="Install App"><span>📲</span><span>Install App</span></button>
 
           <button class="topbar-btn topbar-logout-btn" onclick="doLogout()" title="Log Out" aria-label="Log Out"><span>🚪</span><span>Log Out</span></button>
 
@@ -2324,6 +2550,20 @@
 
             </div>
 
+          </div>
+
+          <div class="card dash-install-card" id="dash-install-card">
+            <div class="dash-install-info">
+              <img src="/pwa-192x192.png" alt="KSG Tags" class="dash-install-icon">
+              <div>
+                <div class="dash-install-title">Install KSG Tags App</div>
+                <div class="dash-install-sub">Add to your phone or desktop for fast full-screen launch and offline tag access.</div>
+              </div>
+            </div>
+            <div class="dash-install-actions">
+              <button type="button" class="btn btn-gold btn-sm" id="dash-install-now-btn" onclick="installPWAApp()">📲 Install Now</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="gotoPage('install', document.getElementById('nav-install-app'))">Setup Guide</button>
+            </div>
           </div>
 
         </div>
@@ -3253,7 +3493,101 @@
 
         </div>
 
+        <!-- ── INSTALL APP ── -->
 
+        <div class="page" id="page-install">
+
+          <div class="page-header">
+
+            <h2>Install KSG Tags App</h2>
+
+            <p>Install this system on Android, iPhone/iPad, or Desktop to run it just like a native app</p>
+
+          </div>
+
+          <div class="card">
+
+            <div class="install-hero">
+
+              <div class="install-hero-left">
+
+                <img src="/pwa-192x192.png" alt="KSG Tags App Icon" class="install-app-icon">
+
+                <div>
+
+                  <div class="install-status-badge" id="install-tab-status">📲 Ready to Install</div>
+
+                  <h3 style="font-size:1.15rem; margin-bottom:4px;">KSG Tag Generator System</h3>
+
+                  <p class="settings-copy" id="install-tab-desc" style="margin:0;">Works full-screen with your saved templates, tag exports, and offline shell caching.</p>
+
+                </div>
+
+              </div>
+
+              <div class="dash-install-actions">
+
+                <button type="button" class="btn btn-gold" id="install-tab-action-btn" onclick="installPWAApp()">📲 Install App Now</button>
+
+              </div>
+
+            </div>
+
+          </div>
+
+          <div class="install-grid">
+
+            <div class="card install-platform-card">
+
+              <h3>🤖 Android (Chrome / Edge)</h3>
+
+              <ol>
+
+                <li>Tap <strong>Install App Now</strong> above if prompted.</li>
+
+                <li>Or tap Chrome's <strong>⋮</strong> menu in the top-right corner.</li>
+
+                <li>Select <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+
+              </ol>
+
+            </div>
+
+            <div class="card install-platform-card">
+
+              <h3>🍎 iPhone &amp; iPad (Safari)</h3>
+
+              <ol>
+
+                <li>Open this page in <strong>Safari</strong>.</li>
+
+                <li>Tap the <strong>Share</strong> button in Safari's toolbar.</li>
+
+                <li>Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+
+              </ol>
+
+            </div>
+
+            <div class="card install-platform-card">
+
+              <h3>💻 Desktop (Windows / Mac)</h3>
+
+              <ol>
+
+                <li>Open in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>.</li>
+
+                <li>Click <strong>Install App Now</strong> above or the install icon in the address bar.</li>
+
+                <li>Launch anytime from your Start Menu, Desktop, or Dock.</li>
+
+              </ol>
+
+            </div>
+
+          </div>
+
+        </div>
 
       </div><!-- /page-content -->
 
@@ -3449,7 +3783,47 @@
 
 </div>
 
+<div class="modal-overlay" id="modal-ios-install">
+  <div class="modal" style="max-width:440px;">
+    <div class="modal-header">
+      <div class="modal-title">📲 Install KSG Tags App</div>
+      <button class="modal-close" onclick="closeModal('modal-ios-install')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-copy">Install this app on your iPhone or iPad for full-screen access:</p>
+      <ol class="ios-install-steps">
+        <li>Tap the <strong>Share</strong> icon in Safari's toolbar.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> in the top-right corner.</li>
+      </ol>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" onclick="closeModal('modal-ios-install')">Got it</button>
+    </div>
+  </div>
+</div>
 
+<div class="modal-overlay" id="modal-browser-install">
+  <div class="modal" style="max-width:460px;">
+    <div class="modal-header">
+      <div class="modal-title">📲 Install KSG Tags App</div>
+      <button class="modal-close" onclick="closeModal('modal-browser-install')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-copy">To install KSG Tags on this device:</p>
+      <ol class="ios-install-steps">
+        <li>Open this URL directly in <strong>Chrome</strong>, <strong>Edge</strong>, or <strong>Safari</strong> (outside an embedded preview frame).</li>
+        <li>Click the <strong>Install</strong> icon in the address bar or open the browser menu (<strong>⋮</strong>) and tap <strong>Install app</strong>.</li>
+        <li>On iPhone/iPad Safari, tap <strong>Share → Add to Home Screen</strong>.</li>
+      </ol>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" onclick="closeModal('modal-browser-install')">Got it</button>
+    </div>
+  </div>
+</div>
+
+<div id="offline-banner" role="status" aria-live="polite">⚠️ Offline mode — cached view active</div>
 
 <div id="toast-container"></div>
 
@@ -4297,7 +4671,7 @@ function gotoPage(name, btn){
 
   
 
-  const titles={dashboard:'Dashboard',generate:'Generate Tag',manage:'Manage Tags',bulk:'Bulk Generation',settings:'Settings',contact:'Contact Us',logs:'Activity Logs'};
+  const titles={dashboard:'Dashboard',generate:'Generate Tag',manage:'Manage Tags',bulk:'Bulk Generation',settings:'Settings',contact:'Contact Us',logs:'Activity Logs',install:'Install App'};
 
   const topbarTitle = document.getElementById('topbar-title');
 
@@ -4309,13 +4683,15 @@ function gotoPage(name, btn){
 
   // logActivity(`Navigated to page: ${name}`, 'navigation');
 
-  if(name==='dashboard'){ updateDashboard(); refreshActiveUsersStat(); }
+  if(name==='dashboard'){ updateDashboard(); refreshActiveUsersStat(); updateInstallTabUI(); }
 
   if(name==='generate' && typeof window.scaleTagPreviews === 'function') requestAnimationFrame(window.scaleTagPreviews);
 
   if(name==='manage') renderManageTable();
 
   if(name==='logs') renderLogs();
+
+  if(name==='install') updateInstallTabUI();
 
 }
 
@@ -7064,7 +7440,11 @@ function reprintTag(id){
 
 
 
-function closeModal(id){ document.getElementById(id).classList.remove('open'); }
+function openModal(id){ const el = document.getElementById(id); if(el) el.classList.add('open'); }
+window.openModal = openModal;
+
+function closeModal(id){ const el = document.getElementById(id); if(el) el.classList.remove('open'); }
+window.closeModal = closeModal;
 
 
 
@@ -8535,7 +8915,214 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  setupAndroidAppBridge();
+  initPWA();
+
 });
+
+let deferredInstallPrompt = null;
+
+function isStandaloneMode() {
+  return Boolean(
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true ||
+    window.KSGAndroidApp
+  );
+}
+
+function isIOSSafari() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return isIOS && !window.MSStream;
+}
+
+function updateInstallTabUI() {
+  const standalone = isStandaloneMode();
+  const dashCard = document.getElementById('dash-install-card');
+  if (dashCard) dashCard.classList.toggle('hidden-installed', standalone);
+
+  const statusEl = document.getElementById('install-tab-status');
+  const descEl = document.getElementById('install-tab-desc');
+  const btnEl = document.getElementById('install-tab-action-btn');
+
+  if (statusEl) {
+    statusEl.classList.toggle('installed', standalone);
+    if (standalone) {
+      statusEl.textContent = '✅ Installed (App Mode Active)';
+    } else if (deferredInstallPrompt) {
+      statusEl.textContent = '📲 Ready for 1-Tap Install';
+    } else if (isIOSSafari()) {
+      statusEl.textContent = '🍎 Install via Safari Share Menu';
+    } else {
+      statusEl.textContent = '📲 Install via Browser Menu';
+    }
+  }
+
+  if (descEl) {
+    descEl.textContent = standalone
+      ? 'You are already running KSG Tag Generator in standalone app mode.'
+      : 'Works full-screen with your saved templates, tag exports, and offline shell caching.';
+  }
+
+  if (btnEl) {
+    btnEl.style.display = standalone ? 'none' : 'inline-flex';
+    btnEl.textContent = deferredInstallPrompt ? '📲 Install App Now' : '📲 How to Install';
+  }
+}
+
+function updateInstallButtonsVisibility() {
+  const show = !isStandaloneMode() && (Boolean(deferredInstallPrompt) || isIOSSafari());
+  ['pwa-install-auth-btn', 'pwa-install-topbar-btn'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('visible', show);
+  });
+  updateInstallTabUI();
+}
+
+async function installPWAApp() {
+  if (isStandaloneMode()) {
+    toast('App is already installed!', 'info');
+    return;
+  }
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    try {
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        toast('KSG Tags app installed!', 'success');
+      }
+    } catch (_) {}
+    deferredInstallPrompt = null;
+    updateInstallButtonsVisibility();
+    return;
+  }
+  if (isIOSSafari()) {
+    openModal('modal-ios-install');
+    return;
+  }
+  openModal('modal-browser-install');
+}
+window.installPWAApp = installPWAApp;
+
+function initPWA() {
+  if ('serviceWorker' in navigator && !window.KSGAndroidApp) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    updateInstallButtonsVisibility();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    updateInstallButtonsVisibility();
+    toast('KSG Tags app installed!', 'success');
+  });
+
+  const syncOnlineState = () => {
+    const banner = document.getElementById('offline-banner');
+    if (banner) banner.classList.toggle('visible', !navigator.onLine);
+  };
+  window.addEventListener('online', syncOnlineState);
+  window.addEventListener('offline', syncOnlineState);
+  syncOnlineState();
+
+  updateInstallButtonsVisibility();
+}
+
+function setupAndroidAppBridge() {
+  const bridge = window.KSGAndroidApp;
+  if (!bridge) return;
+
+  window.__ksgNotifyAfterPrint = () => {
+    window.dispatchEvent(new Event('afterprint'));
+  };
+
+  window.print = () => {
+    if (typeof bridge.printPage === 'function') {
+      bridge.printPage(document.title || 'KSG ID Tag');
+    }
+  };
+
+  const origRevoke = URL.revokeObjectURL.bind(URL);
+  URL.revokeObjectURL = (url) => {
+    setTimeout(() => origRevoke(url), 2500);
+  };
+
+  const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+
+  const textToBase64 = (text) => {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+
+  const handleAnchorDownload = async (anchor) => {
+    const href = anchor.getAttribute('href') || anchor.href || '';
+    const filename = anchor.getAttribute('download') || anchor.download || `KSG-Export-${Date.now()}`;
+    if (!href) return false;
+
+    if (href.startsWith('data:')) {
+      const commaIdx = href.indexOf(',');
+      if (commaIdx < 0) return false;
+      const meta = href.slice(5, commaIdx);
+      const mimeType = (meta.split(';')[0] || 'application/octet-stream').trim();
+      const payload = href.slice(commaIdx + 1);
+      const base64 = /;base64/i.test(meta) ? payload : textToBase64(decodeURIComponent(payload));
+      bridge.saveFile(base64, filename, mimeType);
+      return true;
+    }
+
+    if (href.startsWith('blob:')) {
+      try {
+        const res = await fetch(href);
+        const blob = await res.blob();
+        const base64 = await blobToBase64(blob);
+        bridge.saveFile(base64, filename, blob.type || 'application/octet-stream');
+        return true;
+      } catch (err) {
+        console.error('Android blob export failed:', err);
+        toast('Export failed in app.', 'error');
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const origAnchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function() {
+    if (this.hasAttribute('download') || this.download) {
+      handleAnchorDownload(this).then((handled) => {
+        if (!handled) origAnchorClick.call(this);
+      });
+      return;
+    }
+    origAnchorClick.call(this);
+  };
+
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+    if (a) {
+      e.preventDefault();
+      handleAnchorDownload(a);
+    }
+  }, true);
+}
 
 
 

@@ -9,7 +9,7 @@ const HOST = '0.0.0.0';
 
 app.disable('x-powered-by');
 
-const COMPRESSIBLE_RE = /\.(html|js|css|json|svg|csv|txt)$/i;
+const COMPRESSIBLE_RE = /\.(html|js|css|json|svg|csv|txt|webmanifest)$/i;
 const compressedCache = new Map();
 
 function sendCompressedAsset(req, res, filePath) {
@@ -40,6 +40,7 @@ function sendCompressedAsset(req, res, filePath) {
       '.js': 'application/javascript; charset=utf-8',
       '.css': 'text/css; charset=utf-8',
       '.json': 'application/json; charset=utf-8',
+      '.webmanifest': 'application/manifest+json; charset=utf-8',
       '.svg': 'image/svg+xml',
       '.csv': 'text/csv; charset=utf-8',
       '.txt': 'text/plain; charset=utf-8',
