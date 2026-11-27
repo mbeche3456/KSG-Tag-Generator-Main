@@ -1993,21 +1993,6 @@
     border-color: rgba(201,168,76,0.45) !important;
   }
 
-  .pwa-install-btn--auth {
-    width: 100%;
-    margin-top: 14px;
-    padding: 11px 16px;
-    border-radius: 10px;
-    border: 1px solid rgba(201,168,76,0.55);
-    background: rgba(201,168,76,0.14);
-    color: var(--ksg-gold-light);
-    font-size: 14px;
-  }
-
-  .pwa-install-btn--auth:hover {
-    background: rgba(201,168,76,0.24);
-  }
-
   #offline-banner {
     position: fixed;
     left: 16px;
@@ -2307,8 +2292,6 @@
       <p class="auth-note"><a onclick="switchAuthTab('login')">← Back to Sign In</a></p>
 
     </div>
-
-    <button type="button" class="pwa-install-btn pwa-install-btn--auth" id="pwa-install-auth-btn" onclick="installPWAApp()"><span>📲</span><span>Install KSG Tags App</span></button>
 
   </div>
 
@@ -4047,6 +4030,184 @@ function load(){
 
 }
 
+const KSG_OFFLINE_USER_KEY = 'ksg_offline_user';
+const KSG_OFFLINE_QUEUE_KEY = 'ksg_offline_queue';
+let _isFlushingOfflineQueue = false;
+
+function isOfflineOrNetworkError(err) {
+  if (!navigator.onLine) return true;
+  if (!err) return false;
+  const msg = String(err.message || err || '');
+  return /failed to fetch|networkerror|network request failed|load failed|fetch|timeout|err_internet_disconnected/i.test(msg);
+}
+
+function getCachedOfflineUser() {
+  try {
+    const raw = localStorage.getItem(KSG_OFFLINE_USER_KEY);
+    if (!raw) return null;
+    const u = JSON.parse(raw);
+    return (u && u.status === 'active') ? u : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveCachedOfflineUser(user) {
+  if (!user || user.status !== 'active') return;
+  try {
+    localStorage.setItem(KSG_OFFLINE_USER_KEY, JSON.stringify({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      status: user.status,
+    }));
+  } catch (_) {}
+}
+
+function clearCachedOfflineUser() {
+  try { localStorage.removeItem(KSG_OFFLINE_USER_KEY); } catch (_) {}
+}
+
+function getOfflineQueue() {
+  try {
+    const raw = localStorage.getItem(KSG_OFFLINE_QUEUE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveOfflineQueue(queue) {
+  try {
+    localStorage.setItem(KSG_OFFLINE_QUEUE_KEY, JSON.stringify(queue || []));
+  } catch (_) {}
+  updateOfflineBannerText();
+}
+
+function enqueueOfflineOp(op) {
+  const queue = getOfflineQueue();
+  if (op.type === 'deleteTag' && String(op.id).startsWith('offline-')) {
+    const filtered = queue.filter(item =>
+      !(item.type === 'insertTag' && String(item.tempId) === String(op.id)) &&
+      !(item.type === 'updateTag' && String(item.tag?.id) === String(op.id))
+    );
+    saveOfflineQueue(filtered);
+    return;
+  }
+  if (op.type === 'updateTag' && String(op.tag?.id).startsWith('offline-')) {
+    const idx = queue.findIndex(item => item.type === 'insertTag' && String(item.tempId) === String(op.tag.id));
+    if (idx !== -1) {
+      queue[idx].tag = { ...queue[idx].tag, ...op.tag };
+      delete queue[idx].tag.id;
+      saveOfflineQueue(queue);
+      return;
+    }
+  }
+  queue.push({ ...op, queuedAt: Date.now() });
+  saveOfflineQueue(queue);
+}
+
+function updateOfflineBannerText() {
+  const banner = document.getElementById('offline-banner');
+  if (!banner) return;
+  const pending = getOfflineQueue().length;
+  if (!navigator.onLine) {
+    banner.textContent = pending > 0
+      ? `⚠️ Offline mode — ${pending} change${pending === 1 ? '' : 's'} saved locally`
+      : '⚠️ Offline mode — cached view active';
+    banner.classList.add('visible');
+  } else if (_isFlushingOfflineQueue && pending > 0) {
+    banner.textContent = `🔄 Syncing ${pending} offline change${pending === 1 ? '' : 's'}…`;
+    banner.classList.add('visible');
+  } else {
+    banner.classList.remove('visible');
+  }
+}
+
+async function flushOfflineQueue() {
+  if (_isFlushingOfflineQueue || !navigator.onLine || !KSGDb.enabled()) return;
+  const queue = getOfflineQueue();
+  if (!queue.length) return;
+
+  _isFlushingOfflineQueue = true;
+  updateOfflineBannerText();
+  const remaining = [];
+  let syncedCount = 0;
+
+  try {
+    for (let i = 0; i < queue.length; i++) {
+      const op = queue[i];
+      try {
+        if (op.type === 'insertTag') {
+          const cleanTag = { ...op.tag };
+          delete cleanTag.id;
+          const saved = await KSGDb.insertTag(cleanTag, op.userEmail, op.userId);
+          const idx = STATE.tags.findIndex(t => String(t.id) === String(op.tempId));
+          if (idx !== -1 && saved) {
+            STATE.tags[idx] = saved;
+          }
+          syncedCount++;
+        } else if (op.type === 'insertTags') {
+          const cleanRows = (op.tags || []).map(t => {
+            const c = { ...t };
+            delete c.id;
+            return c;
+          });
+          const savedRows = await KSGDb.insertTags(cleanRows, op.userEmail, op.userId);
+          const tempIds = op.tempIds || [];
+          tempIds.forEach((tid, idx) => {
+            const pos = STATE.tags.findIndex(t => String(t.id) === String(tid));
+            if (pos !== -1 && savedRows[idx]) {
+              STATE.tags[pos] = savedRows[idx];
+            }
+          });
+          syncedCount += cleanRows.length;
+        } else if (op.type === 'updateTag') {
+          if (!String(op.tag?.id).startsWith('offline-')) {
+            await KSGDb.updateTag(op.tag);
+          }
+          syncedCount++;
+        } else if (op.type === 'deleteTag') {
+          if (!String(op.id).startsWith('offline-')) {
+            await KSGDb.deleteTag(op.id);
+          }
+          syncedCount++;
+        } else if (op.type === 'deleteTags') {
+          const remoteIds = (op.ids || []).filter(id => !String(id).startsWith('offline-'));
+          if (remoteIds.length) {
+            if (typeof KSGDb.deleteTags === 'function') {
+              await KSGDb.deleteTags(remoteIds);
+            } else {
+              await Promise.all(remoteIds.map(id => KSGDb.deleteTag(id)));
+            }
+          }
+          syncedCount++;
+        } else if (op.type === 'upsertSettings') {
+          await KSGDb.upsertSettings(op.settings);
+          syncedCount++;
+        }
+      } catch (err) {
+        if (isOfflineOrNetworkError(err)) {
+          remaining.push(...queue.slice(i));
+          break;
+        }
+        console.warn('Dropped non-recoverable offline op:', op.type, err.message);
+      }
+    }
+  } finally {
+    _isFlushingOfflineQueue = false;
+    saveOfflineQueue(remaining);
+    if (syncedCount > 0) {
+      bumpTagsVersion();
+      saveLocal({ tags: true, settings: true });
+      refreshTagDataViews();
+      toast(`Synced ${syncedCount} offline change${syncedCount === 1 ? '' : 's'} to cloud! ☁️`, 'success');
+    }
+  }
+}
+
 
 
 // ─── AUTH ─────────────────────────────────────
@@ -4339,23 +4500,31 @@ async function setUserFromSession(authUser){
 
   try{ profile = await KSGDb.getProfile(authUser.id); }catch(e){}
 
+  const cachedOfflineUser = getCachedOfflineUser();
+  const matchesCached = cachedOfflineUser && (
+    cachedOfflineUser.id === authUser.id ||
+    cachedOfflineUser.email === authUser.email
+  );
+
   STATE.user = {
 
     id: authUser.id,
 
     email: authUser.email,
 
-    name: profile?.full_name || authUser.user_metadata?.full_name || authUser.email.split('@')[0],
+    name: profile?.full_name || authUser.user_metadata?.full_name || (matchesCached ? cachedOfflineUser.name : null) || authUser.email.split('@')[0],
 
-    role: mapDbRoleToAppRole(profile?.role || authUser.user_metadata?.role),
+    role: profile?.role
+      ? mapDbRoleToAppRole(profile.role)
+      : (matchesCached ? cachedOfflineUser.role : mapDbRoleToAppRole(authUser.user_metadata?.role)),
 
-    status: profile?.status || 'pending',
+    status: profile?.status || (matchesCached && !navigator.onLine ? cachedOfflineUser.status : 'pending'),
 
   };
 
-  // Do NOT save to localStorage - user will be logged out on refresh
-
-  console.log('User session set (not persisted to localStorage):', STATE.user.email);
+  if (STATE.user.status === 'active') {
+    saveCachedOfflineUser(STATE.user);
+  }
 
 
 
@@ -4425,43 +4594,58 @@ function formatSessionDuration(ms){
 
 }
 
-async function doLogout(){
+let _isLoggingOut = false;
 
-  if(STATE.user){
+async function doLogout(reason = ''){
 
-    const key = 'ksg_login_at_' + (STATE.user.id || STATE.user.email || 'user');
+  if(_isLoggingOut) return;
+  _isLoggingOut = true;
 
-    let storedLoginAt = null;
-
-    try{ storedLoginAt = sessionStorage.getItem(key); }catch(_){}
-
-    const loginAt = Number(storedLoginAt || STATE.sessionLoginAt || Date.now());
-
-    const duration = formatSessionDuration(Date.now() - loginAt);
-
-    await logActivity(`${formatRoleLabel(STATE.user.role)} logged out: ${STATE.user.email} (Session duration: ${duration})`, 'logout');
-
-    try{ sessionStorage.removeItem(key); }catch(_){}
-
-  }
-
-  STATE.sessionLoginAt = null;
+  const prevUser = STATE.user;
+  const prevLoginAt = STATE.sessionLoginAt;
 
   clearInactivityTracker();
 
-  await stopOnlinePresence();
+  try{
+    if(prevUser){
+      const key = 'ksg_login_at_' + (prevUser.id || prevUser.email || 'user');
+      let storedLoginAt = null;
+      try{ storedLoginAt = sessionStorage.getItem(key); }catch(_){}
+      const loginAt = Number(storedLoginAt || prevLoginAt || Date.now());
+      const duration = formatSessionDuration(Date.now() - loginAt);
+      const logoutMsg = reason === 'inactivity'
+        ? `${formatRoleLabel(prevUser.role)} auto-logged out (5m inactivity): ${prevUser.email} (Session duration: ${duration})`
+        : `${formatRoleLabel(prevUser.role)} logged out: ${prevUser.email} (Session duration: ${duration})`;
+      logActivity(logoutMsg, 'logout').catch(()=>{});
+      try{ sessionStorage.removeItem(key); }catch(_){}
+    }
 
-  if(KSGSupabase.isConnected()){
+    STATE.sessionLoginAt = null;
+    STATE.user = null;
+    try{ localStorage.removeItem('ksg_user'); }catch(_){}
+    clearCachedOfflineUser();
+    clearLastActivityAt();
 
-    try{ await KSGSupabase.getClient().auth.signOut(); }catch(e){}
+    document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+    const passEl = document.getElementById('login-pass');
+    if(passEl) passEl.value = '';
 
+    document.getElementById('app').style.display='none';
+    document.getElementById('auth-screen').style.display='flex';
+
+    if(reason === 'inactivity'){
+      showAuthAlert('login', 'You were automatically logged out after 5 minutes of inactivity.', 'info');
+      toast('Logged out after 5 minutes of inactivity.', 'info');
+    }
+
+    await stopOnlinePresence().catch(()=>{});
+
+    if(KSGSupabase.isConnected()){
+      try{ await KSGSupabase.getClient().auth.signOut(); }catch(e){}
+    }
+  } finally {
+    _isLoggingOut = false;
   }
-
-  STATE.user=null; localStorage.removeItem('ksg_user');
-
-  document.getElementById('app').style.display='none';
-
-  document.getElementById('auth-screen').style.display='flex';
 
 }
 
@@ -4470,63 +4654,145 @@ async function doLogout(){
 // ─── APP INIT ─────────────────────────────────
 
 let inactivityTimer = null;
+let inactivityCheckInterval = null;
+let lastActivityAt = 0;
+let lastActivityPersistAt = 0;
 
-const INACTIVITY_TIMEOUT = 3 * 60 * 1000; // 3 minutes in milliseconds
+const INACTIVITY_TIMEOUT = 5 * 60 * 1000; // 5 minutes in milliseconds
+const KSG_LAST_ACTIVITY_KEY = 'ksg_last_activity_at';
 
+function getStoredLastActivityAt(){
+  try {
+    const raw = localStorage.getItem(KSG_LAST_ACTIVITY_KEY);
+    const ts = raw ? Number(raw) : 0;
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  } catch(_) {
+    return 0;
+  }
+}
 
+function clearLastActivityAt(){
+  lastActivityAt = 0;
+  lastActivityPersistAt = 0;
+  try { localStorage.removeItem(KSG_LAST_ACTIVITY_KEY); } catch(_) {}
+}
 
-function resetInactivityTimer(){
+function persistLastActivityAt(ts, force = false){
+  if (!force && (ts - lastActivityPersistAt) < 3000) return;
+  lastActivityPersistAt = ts;
+  try { localStorage.setItem(KSG_LAST_ACTIVITY_KEY, String(ts)); } catch(_) {}
+}
 
-  if(inactivityTimer) clearTimeout(inactivityTimer);
+function hasInactivityExpired(){
+  const stored = getStoredLastActivityAt();
+  const refTs = Math.max(lastActivityAt || 0, stored || 0);
+  if (!refTs) return false;
+  return (Date.now() - refTs) >= INACTIVITY_TIMEOUT;
+}
 
-  inactivityTimer = setTimeout(() => {
+function scheduleNextInactivityCheck(){
+  if (inactivityTimer) {
+    clearTimeout(inactivityTimer);
+    inactivityTimer = null;
+  }
+  if (!STATE.user) return;
 
-    doLogout();
+  const stored = getStoredLastActivityAt();
+  if (stored > lastActivityAt) lastActivityAt = stored;
+  if (!lastActivityAt) lastActivityAt = Date.now();
 
-    toast('Logged out due to inactivity', 'info');
+  const elapsed = Date.now() - lastActivityAt;
+  const remaining = INACTIVITY_TIMEOUT - elapsed;
 
-  }, INACTIVITY_TIMEOUT);
+  if (remaining <= 0) {
+    doLogout('inactivity');
+    return;
+  }
 
+  inactivityTimer = setTimeout(scheduleNextInactivityCheck, Math.min(remaining, 30000));
+}
+
+function resetInactivityTimer(forcePersist = false){
+  if (!STATE.user) return;
+  const now = Date.now();
+  lastActivityAt = now;
+  persistLastActivityAt(now, forcePersist);
+  scheduleNextInactivityCheck();
 }
 
 
 
 let inactivityHandlers = [];
-let mousemoveTimeout = null;
+let inactivityWindowHandlers = [];
+let mousemoveThrottleAt = 0;
 
 function setupInactivityTracker(){
 
   clearInactivityTracker();
 
-  const debouncedMouseMove = () => {
+  const now = Date.now();
+  lastActivityAt = now;
+  persistLastActivityAt(now, true);
 
-    if(mousemoveTimeout) clearTimeout(mousemoveTimeout);
-
-    mousemoveTimeout = setTimeout(resetInactivityTimer, 1000);
-
+  const onDiscreteActivity = () => resetInactivityTimer(false);
+  const onMoveOrScrollActivity = () => {
+    const t = Date.now();
+    if (t - mousemoveThrottleAt < 1000) return;
+    mousemoveThrottleAt = t;
+    resetInactivityTimer(false);
   };
 
   inactivityHandlers = [
-
-    { event: 'mousedown', handler: resetInactivityTimer },
-
-    { event: 'mousemove', handler: debouncedMouseMove },
-
-    { event: 'keypress', handler: resetInactivityTimer },
-
-    { event: 'scroll', handler: resetInactivityTimer },
-
-    { event: 'click', handler: resetInactivityTimer },
-
-    { event: 'touchstart', handler: resetInactivityTimer }
-
+    { event: 'pointerdown', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'mousedown', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'keydown', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'input', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'change', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'click', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'touchstart', handler: onDiscreteActivity, options: { capture: true, passive: true } },
+    { event: 'wheel', handler: onMoveOrScrollActivity, options: { capture: true, passive: true } },
+    { event: 'scroll', handler: onMoveOrScrollActivity, options: { capture: true, passive: true } },
+    { event: 'mousemove', handler: onMoveOrScrollActivity, options: { capture: true, passive: true } },
+    { event: 'touchmove', handler: onMoveOrScrollActivity, options: { capture: true, passive: true } },
   ];
 
-  inactivityHandlers.forEach(({ event, handler }) => {
-
-    document.addEventListener(event, handler);
-
+  inactivityHandlers.forEach(({ event, handler, options }) => {
+    document.addEventListener(event, handler, options);
   });
+
+  const onResumeCheck = () => {
+    if (!STATE.user) return;
+    if (document.visibilityState === 'hidden') return;
+    scheduleNextInactivityCheck();
+  };
+
+  const onStorageSync = (e) => {
+    if (!STATE.user) return;
+    if (e.key === KSG_LAST_ACTIVITY_KEY && e.newValue) {
+      const ts = Number(e.newValue);
+      if (Number.isFinite(ts) && ts > lastActivityAt) {
+        lastActivityAt = ts;
+        scheduleNextInactivityCheck();
+      }
+    }
+  };
+
+  inactivityWindowHandlers = [
+    { target: document, event: 'visibilitychange', handler: onResumeCheck },
+    { target: window, event: 'focus', handler: onResumeCheck },
+    { target: window, event: 'pageshow', handler: onResumeCheck },
+    { target: window, event: 'storage', handler: onStorageSync },
+  ];
+
+  inactivityWindowHandlers.forEach(({ target, event, handler }) => {
+    target.addEventListener(event, handler);
+  });
+
+  inactivityCheckInterval = setInterval(() => {
+    if (STATE.user) scheduleNextInactivityCheck();
+  }, 15000);
+
+  scheduleNextInactivityCheck();
 
 }
 
@@ -4536,15 +4802,23 @@ function clearInactivityTracker(){
 
   if(inactivityTimer) { clearTimeout(inactivityTimer); inactivityTimer = null; }
 
-  if(mousemoveTimeout) { clearTimeout(mousemoveTimeout); mousemoveTimeout = null; }
+  if(inactivityCheckInterval) { clearInterval(inactivityCheckInterval); inactivityCheckInterval = null; }
 
-  inactivityHandlers.forEach(({ event, handler }) => {
+  inactivityHandlers.forEach(({ event, handler, options }) => {
 
-    document.removeEventListener(event, handler);
+    document.removeEventListener(event, handler, options);
 
   });
 
   inactivityHandlers = [];
+
+  inactivityWindowHandlers.forEach(({ target, event, handler }) => {
+
+    target.removeEventListener(event, handler);
+
+  });
+
+  inactivityWindowHandlers = [];
 
   // Clear all render handles to prevent memory leaks
   if(dataViewRenderHandle) clearTimeout(dataViewRenderHandle);
@@ -4570,6 +4844,9 @@ async function initApp(isRestored = false){
   if (!window.STAFF_STATE) {
     window.STAFF_STATE = {...STAFF_DEFAULTS};
   }
+
+  // Load locally cached tags, logs, and settings immediately so offline/instant startup has full data
+  load();
 
   // Paint UI immediately from cached state while Supabase syncs in parallel
   applySettings();
@@ -4620,10 +4897,18 @@ async function initApp(isRestored = false){
   startOnlinePresence();
   ensureTemplatePreloaded();
 
+  if (!navigator.onLine) {
+    updateOfflineBannerText();
+    if (!isRestored) toast('Offline mode — working from saved local data.', 'info');
+    return;
+  }
+
   try{
 
     const sb = KSGSupabase.getClient();
     if(!sb) KSGSupabase.init();
+
+    await flushOfflineQueue();
 
     await loadFromSupabase();
 
@@ -4637,7 +4922,12 @@ async function initApp(isRestored = false){
 
     console.error('Failed to load from Supabase:', e.message, e);
 
-    toast('Could not load from Supabase: '+e.message, 'error');
+    if (isOfflineOrNetworkError(e)) {
+      updateOfflineBannerText();
+      if (!isRestored) toast('Offline mode — working from saved local data.', 'info');
+    } else {
+      toast('Could not load from Supabase: '+e.message, 'error');
+    }
 
   }
 
@@ -5608,14 +5898,34 @@ async function persistCurrentTag(){
   delete tag.custom_lines;
 
   let saved;
-  if (KSGDb.enabled()) {
-    saved = await KSGDb.insertTag(tag, STATE.user?.email, STATE.user?.id);
-    if (!STATE.tags.some(item => String(item.id) === String(saved.id))) {
-      STATE.tags.unshift(saved);
+  let savedOffline = false;
+  if (KSGDb.enabled() && navigator.onLine) {
+    try {
+      saved = await KSGDb.insertTag(tag, STATE.user?.email, STATE.user?.id);
+      if (!STATE.tags.some(item => String(item.id) === String(saved.id))) {
+        STATE.tags.unshift(saved);
+      }
+    } catch (err) {
+      if (!isOfflineOrNetworkError(err)) throw err;
+      savedOffline = true;
     }
-  } else {
-    saved = { ...tag, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
+  } else if (KSGDb.enabled()) {
+    savedOffline = true;
+  }
+
+  if (!saved) {
+    const tempId = `${savedOffline ? 'offline-' : ''}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    saved = { ...tag, id: tempId };
     STATE.tags.unshift(saved);
+    if (savedOffline) {
+      enqueueOfflineOp({
+        type: 'insertTag',
+        tempId,
+        tag,
+        userEmail: STATE.user?.email,
+        userId: STATE.user?.id,
+      });
+    }
   }
   bumpTagsVersion();
   saveLocal({ tags: true });
@@ -5653,7 +5963,7 @@ async function persistCurrentTag(){
 
   logActivity(`Generated 1 tag: ${tag.full_name} (${ref}) - Category: ${tag.category}`, 'tag_generated');
 
-  return { tag: saved, ref, name: tag.full_name };
+  return { tag: saved, ref, name: tag.full_name, offline: savedOffline };
 
 }
 
@@ -5661,15 +5971,17 @@ async function persistCurrentTag(){
 
 async function getTemplateDataUrl(){
 
+  if (_templateDataUrlCache) return _templateDataUrlCache;
+
   try{
 
-    const response = await fetch('template.png', { cache: 'no-store' });
+    const response = await fetch('template.png');
 
     if(!response.ok) throw new Error('Template image could not be loaded.');
 
     const blob = await response.blob();
 
-    return await new Promise((resolve, reject) => {
+    const dataUrl = await new Promise((resolve, reject) => {
 
       const reader = new FileReader();
 
@@ -5680,6 +5992,9 @@ async function getTemplateDataUrl(){
       reader.readAsDataURL(blob);
 
     });
+
+    if (dataUrl) _templateDataUrlCache = dataUrl;
+    return dataUrl;
 
   }catch(e){
 
@@ -7183,24 +7498,39 @@ async function saveEdit(){
 
   try {
 
-    const updated = await KSGDb.updateTag(t);
-
-    if (isCustomTag) await KSGDb.upsertSettings(STATE.settings).catch(() => {});
+    let updated = null;
+    let savedOffline = false;
+    if (KSGDb.enabled() && navigator.onLine && !String(t.id).startsWith('offline-')) {
+      try {
+        updated = await KSGDb.updateTag(t);
+        if (isCustomTag) await KSGDb.upsertSettings(STATE.settings).catch(() => {});
+      } catch (err) {
+        if (!isOfflineOrNetworkError(err)) throw err;
+        savedOffline = true;
+      }
+    } else if (KSGDb.enabled()) {
+      savedOffline = true;
+    }
 
     const idx = STATE.tags.findIndex(x => String(x.id) === String(t.id));
-    if (idx !== -1 && updated) {
-      STATE.tags[idx] = updated;
+    if (idx !== -1) {
+      STATE.tags[idx] = updated || { ...t };
+    }
+
+    if (savedOffline) {
+      enqueueOfflineOp({ type: 'updateTag', tag: { ...t } });
+      if (isCustomTag) enqueueOfflineOp({ type: 'upsertSettings', settings: { ...STATE.settings } });
     }
 
     bumpTagsVersion();
 
-    saveLocal({ tags: true });
+    saveLocal({ tags: true, settings: isCustomTag });
 
     refreshTagDataViews();
 
     closeModal('modal-edit');
 
-    toast('Tag updated successfully!','success');
+    toast(savedOffline ? 'Tag updated offline (will sync when online).' : 'Tag updated successfully!', 'success');
 
   }catch(e){
 
@@ -7370,12 +7700,30 @@ async function confirmDelete(){
     if(bulkIds){
 
       const idSet = new Set(bulkIds.map(String));
+      const remoteIds = bulkIds.filter(tagId => !String(tagId).startsWith('offline-'));
+      let deletedOffline = false;
 
-      if(typeof KSGDb.deleteTags === 'function'){
-        await KSGDb.deleteTags(bulkIds);
-      } else {
-        await Promise.all(bulkIds.map(tagId => KSGDb.deleteTag(tagId)));
+      if (KSGDb.enabled() && navigator.onLine && remoteIds.length) {
+        try {
+          if(typeof KSGDb.deleteTags === 'function'){
+            await KSGDb.deleteTags(remoteIds);
+          } else {
+            await Promise.all(remoteIds.map(tagId => KSGDb.deleteTag(tagId)));
+          }
+        } catch (err) {
+          if (!isOfflineOrNetworkError(err)) throw err;
+          deletedOffline = true;
+        }
+      } else if (KSGDb.enabled() && remoteIds.length) {
+        deletedOffline = true;
       }
+
+      if (deletedOffline) {
+        enqueueOfflineOp({ type: 'deleteTags', ids: remoteIds });
+      }
+      bulkIds.filter(tagId => String(tagId).startsWith('offline-')).forEach(tid => {
+        enqueueOfflineOp({ type: 'deleteTag', id: tid });
+      });
 
       STATE.deleteBulkIds = null;
       STATE.selectedTagIds = [];
@@ -7391,14 +7739,30 @@ async function confirmDelete(){
 
       closeModal('modal-delete');
       logActivity(`Deleted ${bulkIds.length} tag${bulkIds.length === 1 ? '' : 's'}`, 'tag_deleted');
-      toast(`${bulkIds.length} tag(s) deleted successfully`, 'success');
+      toast(deletedOffline
+        ? `${bulkIds.length} tag(s) deleted offline (will sync when online)`
+        : `${bulkIds.length} tag(s) deleted successfully`, 'success');
 
     } else {
 
       const id = STATE.deleteTarget;
       const t = STATE.tags.find(x => String(x.id) === String(id));
+      let deletedOffline = false;
 
-      await KSGDb.deleteTag(id);
+      if (KSGDb.enabled() && navigator.onLine && !String(id).startsWith('offline-')) {
+        try {
+          await KSGDb.deleteTag(id);
+        } catch (err) {
+          if (!isOfflineOrNetworkError(err)) throw err;
+          deletedOffline = true;
+        }
+      } else if (KSGDb.enabled() && !String(id).startsWith('offline-')) {
+        deletedOffline = true;
+      }
+
+      if (deletedOffline || String(id).startsWith('offline-')) {
+        enqueueOfflineOp({ type: 'deleteTag', id });
+      }
 
       STATE.tags = STATE.tags.filter(x => String(x.id) !== String(id));
       STATE.selectedTagIds = (STATE.selectedTagIds || []).filter(sid => String(sid) !== String(id));
@@ -7409,7 +7773,7 @@ async function confirmDelete(){
       if(t) logActivity(`Deleted 1 tag: ${t.full_name} (${t.reference_number}) - Category: ${t.category}`, 'tag_deleted');
 
       closeModal('modal-delete');
-      toast('Tag deleted.', 'success');
+      toast(deletedOffline ? 'Tag deleted offline (will sync when online).' : 'Tag deleted.', 'success');
 
     }
 
@@ -8150,16 +8514,37 @@ function generateBulk(){
           return;
         }
 
-        if(KSGDb.enabled() && batch.length){
+        let savedOffline = false;
+        if(KSGDb.enabled() && navigator.onLine && batch.length){
 
-          const saved = await KSGDb.insertTags(batch, STATE.user.email, STATE.user.id);
+          try {
+            const saved = await KSGDb.insertTags(batch, STATE.user.email, STATE.user.id);
+            STATE.tags.unshift(...saved);
+          } catch (err) {
+            if (!isOfflineOrNetworkError(err)) throw err;
+            savedOffline = true;
+          }
 
-          STATE.tags.unshift(...saved);
+        } else if (KSGDb.enabled() && batch.length) {
+          savedOffline = true;
+        }
 
-        } else if(batch.length){
-
-          STATE.tags.unshift(...batch);
-
+        if ((!KSGDb.enabled() || savedOffline) && batch.length) {
+          const baseTs = Date.now();
+          const localRows = batch.map((row, idx) => ({
+            ...row,
+            id: `${savedOffline ? 'offline-' : ''}${baseTs}-${idx}-${Math.random().toString(36).slice(2, 6)}`
+          }));
+          STATE.tags.unshift(...localRows);
+          if (savedOffline) {
+            enqueueOfflineOp({
+              type: 'insertTags',
+              tempIds: localRows.map(r => r.id),
+              tags: batch,
+              userEmail: STATE.user?.email,
+              userId: STATE.user?.id,
+            });
+          }
         }
 
         bumpTagsVersion();
@@ -8170,11 +8555,15 @@ function generateBulk(){
 
         fill.style.width='100%';
 
-        status.textContent=`Done! Generated ${gen} tags.`;
+        status.textContent= savedOffline
+          ? `Done! Generated ${gen} tags offline (queued for sync).`
+          : `Done! Generated ${gen} tags.`;
 
         refreshTagDataViews();
 
-        toast(`${gen} tags generated successfully!`,'success');
+        toast(savedOffline
+          ? `${gen} tags saved offline — will sync when online!`
+          : `${gen} tags generated successfully!`, 'success');
 
         if(gen > 0) logActivity(`Generated ${gen} tag${gen === 1 ? '' : 's'} (Bulk import)`, 'tag_generated');
 
@@ -8972,10 +9361,8 @@ function updateInstallTabUI() {
 
 function updateInstallButtonsVisibility() {
   const show = !isStandaloneMode() && (Boolean(deferredInstallPrompt) || isIOSSafari());
-  ['pwa-install-auth-btn', 'pwa-install-topbar-btn'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.classList.toggle('visible', show);
-  });
+  const topbarBtn = document.getElementById('pwa-install-topbar-btn');
+  if (topbarBtn) topbarBtn.classList.toggle('visible', show);
   updateInstallTabUI();
 }
 
@@ -9022,12 +9409,14 @@ function initPWA() {
   });
 
   const syncOnlineState = () => {
-    const banner = document.getElementById('offline-banner');
-    if (banner) banner.classList.toggle('visible', !navigator.onLine);
+    updateOfflineBannerText();
+    if (navigator.onLine && STATE.user) {
+      flushOfflineQueue();
+    }
   };
   window.addEventListener('online', syncOnlineState);
   window.addEventListener('offline', syncOnlineState);
-  syncOnlineState();
+  updateOfflineBannerText();
 
   updateInstallButtonsVisibility();
 }
@@ -9133,17 +9522,24 @@ async function restoreSession(){
   if (inFlightRestore) return inFlightRestore;
 
   inFlightRestore = (async () => {
+    if (hasInactivityExpired()) {
+      clearCachedOfflineUser();
+      clearLastActivityAt();
+      try {
+        const sb = KSGSupabase.getClient();
+        if (sb && navigator.onLine) await sb.auth.signOut();
+      } catch (_) {}
+      document.getElementById('auth-screen').style.display = 'flex';
+      document.getElementById('app').style.display = 'none';
+      showAuthAlert('login', 'Session expired after 5 minutes of inactivity. Please sign in again.', 'info');
+      return;
+    }
+
     try {
       const sb = KSGSupabase.getClient();
       if (sb) {
         const { data: { session }, error } = await sb.auth.getSession();
-        if (error) {
-          document.getElementById('auth-screen').style.display = 'flex';
-          document.getElementById('app').style.display = 'none';
-          return;
-        }
-
-        if (session?.user) {
+        if (!error && session?.user) {
           await setUserFromSession(session.user);
           if (STATE.user.status !== 'active') {
             await sb.auth.signOut();
@@ -9159,6 +9555,14 @@ async function restoreSession(){
       }
     } catch (e) {
       console.warn('Failed to restore session:', e.message);
+    }
+
+    // Offline fallback: allow already-signed-in active user to open the installed app offline
+    const cachedUser = getCachedOfflineUser();
+    if (!navigator.onLine && cachedUser) {
+      STATE.user = { ...cachedUser };
+      initApp(true);
+      return;
     }
 
     document.getElementById('auth-screen').style.display = 'flex';
@@ -9235,15 +9639,30 @@ async function saveSettings(){
 
   STATE.settings.gov=document.getElementById('set-gov').value;
 
+  saveLocal({ settings: true });
+  applySettings();
+
+  if (!navigator.onLine) {
+    enqueueOfflineOp({ type: 'upsertSettings', settings: { ...STATE.settings } });
+    toast('Settings saved offline (will sync when online).', 'success');
+    return;
+  }
+
   try{
 
     await KSGDb.upsertSettings(STATE.settings);
 
-    saveLocal(); applySettings(); toast('Settings saved!','success');
+    toast('Settings saved!','success');
 
     // logActivity(`System settings updated: ${STATE.settings.sys}`, 'settings_changed');
 
-  }catch(e){ 
+  }catch(e){
+
+    if (isOfflineOrNetworkError(e)) {
+      enqueueOfflineOp({ type: 'upsertSettings', settings: { ...STATE.settings } });
+      toast('Settings saved offline (will sync when online).', 'success');
+      return;
+    }
 
     toast('Failed to save settings: '+e.message, 'error'); 
 
