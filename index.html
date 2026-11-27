@@ -19,11 +19,19 @@
 <meta property="og:title" content="KSG Tag Generator System">
 <meta property="og:description" content="Official ID tag generation, management, bulk import, and PDF/PNG export system for Kenya School of Government.">
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+<link rel="preconnect" href="https://omqzmhivuoxnawjdxhmm.supabase.co" crossorigin>
+<link rel="preload" as="image" href="template.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap">
 
-<script src="supabase-config.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
-<script src="supabase-db.js"></script>
+<script defer src="supabase-config.js"></script>
+
+<script defer src="supabase-db.js"></script>
 
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
@@ -34,10 +42,6 @@
 <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.1/dist/xlsx.full.min.js"></script>
 
 <style>
-
-  @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap');
-
-
 
   :root {
 
@@ -1689,6 +1693,14 @@
       background: #ffffff !important;
     }
 
+    body.printing-modal #print-sheet.print-sheet--multi {
+      display: grid !important;
+      grid-template-columns: repeat(2, 88mm) !important;
+      gap: 5mm !important;
+      align-content: start !important;
+      justify-content: start !important;
+    }
+
     body.printing-modal #print-sheet .print-sheet-tag {
       display: block !important;
       width: 88mm !important;
@@ -2196,7 +2208,7 @@
 
           <button class="topbar-btn" onclick="toggleDark()" id="dark-btn" title="Dark mode">🌙</button>
 
-          <button class="topbar-btn" onclick="gotoPage('generate', document.querySelector('.nav-item:nth-child(2)'))">➕</button>
+          <button class="topbar-btn" onclick="gotoPage('generate', document.querySelectorAll('.nav-item')[1])">➕</button>
 
           <button class="topbar-btn topbar-logout-btn" onclick="doLogout()" title="Log Out" aria-label="Log Out"><span>🚪</span><span>Log Out</span></button>
 
@@ -2736,6 +2748,8 @@
 
             <button class="btn btn-gold btn-sm" id="bulk-download-btn" disabled>📄 Download Selected Tags (PDF)</button>
 
+            <button class="btn btn-gold btn-sm" id="bulk-print-btn" disabled>🖨️ Print Selected Tags</button>
+
             <button class="btn btn-danger btn-sm" id="bulk-delete-btn" disabled>🗑️ Delete Selected Tags</button>
 
             <button class="btn btn-dark btn-sm" onclick="exportPDFReport()">📄 PDF Report</button>
@@ -2796,7 +2810,7 @@
 
             <h2>Bulk Tag Generation</h2>
 
-            <p>Upload a CSV or Excel file to generate multiple tags at once</p>
+            <p>Upload a CSV or Excel file to generate multiple Attachee and Intern tags at once</p>
 
           </div>
 
@@ -2826,7 +2840,9 @@
 
                 <code class="bulk-code">full_name, department, category</code>
 
-                <br><br>
+                <div style="margin-top: 8px; font-size: 0.8rem; color: var(--ksg-gray);">Allowed categories: <strong>Attachee</strong>, <strong>Intern</strong> only</div>
+
+                <br>
 
                 <button class="btn btn-outline btn-sm" onclick="downloadTemplate()">📥 Download Template</button>
 
@@ -2862,7 +2878,7 @@
 
                   <tbody id="bulk-preview-body">
 
-                    <tr><td colspan="5"><div class="empty-state"><div class="empty-icon">📤</div><p>Upload a file to preview data</p></div></td></tr>
+                    <tr><td colspan="3"><div class="empty-state"><div class="empty-icon">📤</div><p>Upload a file to preview data</p></div></td></tr>
 
                   </tbody>
 
@@ -3518,53 +3534,80 @@ let manageRenderHandle = 0;
 let dataViewRenderHandle = 0;
 
 let persistTimer = 0;
-
+let persistTimerIsIdle = false;
 let globalSearchTimer = 0;
 
+const GB_DATE_FMT = new Intl.DateTimeFormat('en-GB');
+const LOCAL_DATETIME_FMT = new Intl.DateTimeFormat();
+function formatDateGB(val) {
+  const d = val instanceof Date ? val : new Date(val);
+  return Number.isNaN(d.getTime()) ? '' : GB_DATE_FMT.format(d);
+}
+function formatDateTimeLocal(val) {
+  const d = val instanceof Date ? val : new Date(val);
+  return Number.isNaN(d.getTime()) ? '' : LOCAL_DATETIME_FMT.format(d);
+}
 
+STATE.tagsVersion = 0;
+function bumpTagsVersion(){
+  STATE.tagsVersion = (STATE.tagsVersion || 0) + 1;
+}
+
+const pendingLocalSaveScope = { tags: false, logs: false, settings: false };
 
 // ─── PERSISTENCE ─────────────────────────────
 
-function saveLocal(){
+function saveLocal(scope = { tags: true, logs: true, settings: true }){
+
+  if (scope.tags) pendingLocalSaveScope.tags = true;
+  if (scope.logs) pendingLocalSaveScope.logs = true;
+  if (scope.settings) pendingLocalSaveScope.settings = true;
 
   if (persistTimer) {
-
-    if(typeof persistTimer === 'number' && persistTimer > 0) clearTimeout(persistTimer);
-
+    if (persistTimerIsIdle && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(persistTimer);
+    } else {
+      clearTimeout(persistTimer);
+    }
+    persistTimer = 0;
   }
 
-  
-
   const doSave = () => {
+    persistTimer = 0;
+    const writeTags = pendingLocalSaveScope.tags;
+    const writeLogs = pendingLocalSaveScope.logs;
+    const writeSettings = pendingLocalSaveScope.settings;
+    pendingLocalSaveScope.tags = false;
+    pendingLocalSaveScope.logs = false;
+    pendingLocalSaveScope.settings = false;
 
     try {
-
-      localStorage.setItem('ksg_tags', JSON.stringify(STATE.tags));
-
-      localStorage.setItem('ksg_logs', JSON.stringify(STATE.logs));
-
-      localStorage.setItem('ksg_settings', JSON.stringify(STATE.settings));
-
+      if (writeSettings) {
+        localStorage.setItem('ksg_settings', JSON.stringify(STATE.settings));
+      }
+      if (writeLogs) {
+        localStorage.setItem('ksg_logs', JSON.stringify(STATE.logs.slice(0, 200)));
+      }
+      if (writeTags) {
+        try {
+          localStorage.setItem('ksg_tags', JSON.stringify(STATE.tags));
+        } catch (_) {
+          // Strip heavy base64 images if localStorage quota is tight
+          const compactTags = STATE.tags.map(t => t.picture_data ? { ...t, picture_data: null } : t);
+          localStorage.setItem('ksg_tags', JSON.stringify(compactTags));
+        }
+      }
     } catch(e) {
-
-      console.error('localStorage write failed:', e);
-
+      console.warn('localStorage write skipped:', e.message);
     }
-
   };
 
-  
-
-  // Use requestIdleCallback if available, otherwise setTimeout
-
-  if(typeof requestIdleCallback !== 'undefined') {
-
-    persistTimer = requestIdleCallback(doSave, { timeout: 1000 });
-
+  if (typeof requestIdleCallback === 'function') {
+    persistTimerIsIdle = true;
+    persistTimer = requestIdleCallback(doSave, { timeout: 800 });
   } else {
-
-    persistTimer = setTimeout(doSave, 0);
-
+    persistTimerIsIdle = false;
+    persistTimer = setTimeout(doSave, 16);
   }
 
 }
@@ -3573,7 +3616,7 @@ function saveLocal(){
 
 function save(){
 
-  saveLocal();
+  saveLocal({ tags: false, logs: false, settings: true });
 
   syncToSupabase().catch(e=>console.warn('Supabase sync:', e.message));
 
@@ -3585,11 +3628,9 @@ async function syncToSupabase(){
 
 }
 
-async function loadFromSupabase(){
+async function loadFromSupabase(forceRefresh = false){
 
-  console.log('Loading data from Supabase...');
-
-  const data = await KSGDb.loadAll();
+  const data = await KSGDb.loadAll(forceRefresh);
 
   STATE.tags = data.tags || [];
 
@@ -3599,9 +3640,9 @@ async function loadFromSupabase(){
 
   if(data.userStats) STATE.userStats = data.userStats;
 
-  saveLocal();
+  bumpTagsVersion();
 
-  console.log('Data loaded from Supabase:', STATE.tags.length, 'tags,', STATE.logs.length, 'logs');
+  saveLocal({ tags: true, logs: true, settings: true });
 
   return true;
 
@@ -3609,17 +3650,18 @@ async function loadFromSupabase(){
 
 function load(){
 
-  const t = localStorage.getItem('ksg_tags'); if(t) STATE.tags = JSON.parse(t);
-
-  const l = localStorage.getItem('ksg_logs'); if(l) STATE.logs = JSON.parse(l);
-
-  const s = localStorage.getItem('ksg_settings'); if(s) STATE.settings = {...STATE.settings,...JSON.parse(s)};
-
-  const u = localStorage.getItem('ksg_user'); if(u) STATE.user = JSON.parse(u);
-
-  
-
-  // Ensure all tags have p_number and id_number_value fields for Staff category
+  try {
+    const t = localStorage.getItem('ksg_tags'); if(t) STATE.tags = JSON.parse(t);
+  } catch(_) {}
+  try {
+    const l = localStorage.getItem('ksg_logs'); if(l) STATE.logs = JSON.parse(l);
+  } catch(_) {}
+  try {
+    const s = localStorage.getItem('ksg_settings'); if(s) STATE.settings = {...STATE.settings,...JSON.parse(s)};
+  } catch(_) {}
+  try {
+    const u = localStorage.getItem('ksg_user'); if(u) STATE.user = JSON.parse(u);
+  } catch(_) {}
 
   for(let i = 0; i < STATE.tags.length; i++){
     const tag = STATE.tags[i];
@@ -3627,11 +3669,7 @@ function load(){
     if (!tag.id_number_value) tag.id_number_value = '';
   }
 
-  
-
-  // Supabase credentials are hardcoded in supabase-config.js
-
-  KSGSupabase.init();
+  bumpTagsVersion();
 
 }
 
@@ -4079,11 +4117,12 @@ function resetInactivityTimer(){
 
 
 
+let inactivityHandlers = [];
+let mousemoveTimeout = null;
+
 function setupInactivityTracker(){
 
-  // Debounce mousemove to avoid excessive timer resets
-
-  let mousemoveTimeout;
+  clearInactivityTracker();
 
   const debouncedMouseMove = () => {
 
@@ -4093,9 +4132,7 @@ function setupInactivityTracker(){
 
   };
 
-  
-
-  const events = [
+  inactivityHandlers = [
 
     { event: 'mousedown', handler: resetInactivityTimer },
 
@@ -4111,9 +4148,7 @@ function setupInactivityTracker(){
 
   ];
 
-  
-
-  events.forEach(({ event, handler }) => {
+  inactivityHandlers.forEach(({ event, handler }) => {
 
     document.addEventListener(event, handler);
 
@@ -4125,15 +4160,17 @@ function setupInactivityTracker(){
 
 function clearInactivityTracker(){
 
-  if(inactivityTimer) clearTimeout(inactivityTimer);
+  if(inactivityTimer) { clearTimeout(inactivityTimer); inactivityTimer = null; }
 
-  const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'click', 'touchstart'];
+  if(mousemoveTimeout) { clearTimeout(mousemoveTimeout); mousemoveTimeout = null; }
 
-  events.forEach(event => {
+  inactivityHandlers.forEach(({ event, handler }) => {
 
-    document.removeEventListener(event, resetInactivityTimer);
+    document.removeEventListener(event, handler);
 
   });
+
+  inactivityHandlers = [];
 
   // Clear all render handles to prevent memory leaks
   if(dataViewRenderHandle) clearTimeout(dataViewRenderHandle);
@@ -4146,8 +4183,6 @@ function clearInactivityTracker(){
 
 async function initApp(isRestored = false){
 
-  console.log('Initializing app, isRestored:', isRestored);
-
   document.getElementById('auth-screen').style.display='none';
 
   document.getElementById('app').style.display='block';
@@ -4158,40 +4193,11 @@ async function initApp(isRestored = false){
 
   document.getElementById('user-av').textContent = (STATE.user.name||STATE.user.email)[0].toUpperCase();
 
-  // Initialize Staff styling state for view tag functionality
   if (!window.STAFF_STATE) {
     window.STAFF_STATE = {...STAFF_DEFAULTS};
   }
 
-  console.log('Loading data from Supabase...');
-
-
-
-  try{
-
-    // Ensure Supabase client is initialized
-    const sb = KSGSupabase.getClient();
-    if(!sb){
-      console.warn('Supabase client not available, initializing...');
-      KSGSupabase.init();
-    }
-
-    await loadFromSupabase();
-
-    console.log('Data loaded from Supabase successfully');
-
-    if(!isRestored) toast('Data synced from Supabase ☁️');
-
-  }catch(e){
-
-    console.error('Failed to load from Supabase:', e.message, e);
-
-    toast('Could not load from Supabase: '+e.message, 'error');
-
-  }
-
-  
-
+  // Paint UI immediately from cached state while Supabase syncs in parallel
   applySettings();
 
   refreshTagDataViews();
@@ -4232,15 +4238,34 @@ async function initApp(isRestored = false){
 
   }
 
-  // Start inactivity tracker
-
   setupInactivityTracker();
 
   resetInactivityTimer();
 
-  // Start live presence tracking for active users currently online
-
+  // Start presence and warm template image in background without blocking
   startOnlinePresence();
+  ensureTemplatePreloaded();
+
+  try{
+
+    const sb = KSGSupabase.getClient();
+    if(!sb) KSGSupabase.init();
+
+    await loadFromSupabase();
+
+    applySettings();
+    refreshTagDataViews();
+    updatePreview();
+
+    if(!isRestored) toast('Data synced from Supabase ☁️');
+
+  }catch(e){
+
+    console.error('Failed to load from Supabase:', e.message, e);
+
+    toast('Could not load from Supabase: '+e.message, 'error');
+
+  }
 
 }
 
@@ -4718,12 +4743,26 @@ function updatePreview(){
 
       if (ptCustomLines) {
         ptCustomLines.style.display = 'block';
-        ptCustomLines.innerHTML = '';
-        (window.CUSTOM_LINES || []).forEach((line) => {
-          const el = document.createElement('div');
-          el.id = `pt-cline-${line.id}`;
-          el.className = 'tag-custom-line';
-          el.dataset.lineId = line.id;
+        const lines = window.CUSTOM_LINES || [];
+        const existingNodes = Array.from(ptCustomLines.children);
+        const sameLayout = existingNodes.length === lines.length && lines.every((line, idx) => existingNodes[idx]?.id === `pt-cline-${line.id}`);
+
+        if (!sameLayout) {
+          const frag = document.createDocumentFragment();
+          lines.forEach((line) => {
+            const el = document.createElement('div');
+            el.id = `pt-cline-${line.id}`;
+            el.className = 'tag-custom-line';
+            el.dataset.lineId = line.id;
+            frag.appendChild(el);
+          });
+          ptCustomLines.innerHTML = '';
+          ptCustomLines.appendChild(frag);
+        }
+
+        lines.forEach((line, idx) => {
+          const el = ptCustomLines.children[idx];
+          if (!el) return;
           el.textContent = line.text || '';
           el.style.setProperty('font-family', `"${line.ff || 'Times New Roman'}", sans-serif`, 'important');
           el.style.setProperty('font-size', (line.size || 22) + 'px', 'important');
@@ -4739,9 +4778,8 @@ function updatePreview(){
           el.style.setProperty('padding', line.bg ? '2px 8px' : '0', 'important');
           el.style.setProperty('white-space', 'nowrap', 'important');
           el.style.setProperty('cursor', 'move', 'important');
-          ptCustomLines.appendChild(el);
         });
-        if (typeof window.bindCustomLineDrag === 'function') window.bindCustomLineDrag();
+        if (!sameLayout && typeof window.bindCustomLineDrag === 'function') window.bindCustomLineDrag();
       }
 
       if (ptPicture) {
@@ -4973,13 +5011,13 @@ function validateForm(){
       ok = false;
     }
 
-    if (ok && STATE.settings.dup) {
+    if (ok) {
       const customIdInput = document.getElementById('f-idnum')?.value.trim();
       if (!customIdInput) {
         if (!currentRef || STATE.tags.find(t=>t.id_number===currentRef || t.reference_number===currentRef)) {
           currentRef = genRef();
         }
-      } else {
+      } else if (STATE.settings.dup) {
         const idnum = getTagFormData().id_number;
         if (STATE.tags.find(t=>t.id_number===idnum)) {
           toast('This ID number already exists!', 'error');
@@ -5056,14 +5094,14 @@ function validateForm(){
 
   });
 
-  if(ok && STATE.settings.dup){
+  if(ok){
 
     const customIdInput = document.getElementById('f-idnum')?.value.trim();
     if (!customIdInput) {
       if (!currentRef || STATE.tags.find(t=>t.id_number===currentRef || t.reference_number===currentRef)) {
         currentRef = genRef();
       }
-    } else {
+    } else if (STATE.settings.dup) {
       const idnum = getTagFormData().id_number;
       if(STATE.tags.find(t=>t.id_number===idnum)){
         toast('This ID number already exists!', 'error');
@@ -5098,9 +5136,11 @@ async function captureTagElement(el){
 
   if(!window.html2canvas) throw new Error('Image capture library failed to load.');
 
-  // Fixed dimensions for A4-compatible tag export
+  await ensureTemplatePreloaded();
+
   const fixedWidth = 510;
   const fixedHeight = 317;
+  const bgSrc = _templateDataUrlCache || 'template.png';
 
   return html2canvas(el, {
 
@@ -5120,7 +5160,6 @@ async function captureTagElement(el){
 
     onclone: (clonedDoc, clonedEl) => {
 
-      // Force fixed dimensions and unscaled transform for downloaded tag
       clonedEl.style.width = fixedWidth + 'px';
       clonedEl.style.height = fixedHeight + 'px';
       clonedEl.style.transform = 'none';
@@ -5130,7 +5169,7 @@ async function captureTagElement(el){
 
       const bg = clonedDoc.createElement('img');
 
-      bg.src = 'template.png';
+      bg.src = bgSrc;
 
       bg.alt = '';
 
@@ -5171,7 +5210,16 @@ async function persistCurrentTag(){
 
   const data = getTagFormData();
 
-  const ref = data.reference_number;
+  let ref = data.reference_number;
+  if (!ref || (Array.isArray(STATE.tags) && STATE.tags.some(t => t.reference_number === ref))) {
+    const prevRef = ref;
+    ref = genRef();
+    currentRef = ref;
+    data.reference_number = ref;
+    if (!data.id_number || data.id_number === prevRef) {
+      data.id_number = ref;
+    }
+  }
 
   const isCustomMode = !!data.isCustom;
   const customLines = Array.isArray(data.custom_lines) ? data.custom_lines : [];
@@ -5186,15 +5234,15 @@ async function persistCurrentTag(){
   let saved;
   if (KSGDb.enabled()) {
     saved = await KSGDb.insertTag(tag, STATE.user?.email, STATE.user?.id);
-
-    // Reload from Supabase so the UI reflects the canonical saved record.
-    await loadFromSupabase();
-    saved = STATE.tags.find(item => item.id === saved.id) || saved;
+    if (!STATE.tags.some(item => String(item.id) === String(saved.id))) {
+      STATE.tags.unshift(saved);
+    }
   } else {
     saved = { ...tag, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` };
     STATE.tags.unshift(saved);
-    saveLocal();
   }
+  bumpTagsVersion();
+  saveLocal({ tags: true });
 
   if (isCustomMode) {
     const picStyle = window.TEXT_STYLE_STATE?.['pt-picture'] || CUSTOM_DEFAULTS['pt-picture'];
@@ -5521,24 +5569,35 @@ function clearForm(){
 // ─── DOWNLOAD / PRINT (manage modal reprints) ─────────────────────────
 
 let _templatePreloadPromise = null;
+let _templateDataUrlCache = '';
 
 function ensureTemplatePreloaded(){
 
   if(_templatePreloadPromise) return _templatePreloadPromise;
 
-  _templatePreloadPromise = new Promise((resolve) => {
+  _templatePreloadPromise = (async () => {
+    try {
+      const response = await fetch('template.png');
+      if (response.ok) {
+        const blob = await response.blob();
+        _templateDataUrlCache = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+        if (_templateDataUrlCache) return true;
+      }
+    } catch (_) {}
 
-    const img = new Image();
-
-    img.onload = () => resolve(true);
-
-    img.onerror = () => resolve(false);
-
-    img.src = 'template.png';
-
-    if(img.complete) resolve(true);
-
-  });
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(true);
+      img.onerror = () => resolve(false);
+      img.src = 'template.png';
+      if (img.complete) resolve(true);
+    });
+  })();
 
   return _templatePreloadPromise;
 
@@ -5586,7 +5645,7 @@ async function printTagImage(imgData, altText){
 
   }
 
-  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await new Promise(r => requestAnimationFrame(r));
 
   document.body.classList.add('printing-modal');
 
@@ -5630,55 +5689,50 @@ async function printTag(){
 
     updatePreview();
 
-    await ensureTemplatePreloaded();
-
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const printedRef = currentRef;
 
     const tempWrap = document.createElement('div');
-
     tempWrap.style.position = 'fixed';
-
     tempWrap.style.left = '-9999px';
-
     tempWrap.style.top = '0';
-
     tempWrap.style.width = '510px';
-
     tempWrap.style.height = '317px';
-
     tempWrap.style.background = '#ffffff';
-
     tempWrap.style.zIndex = '-1';
-
     document.body.appendChild(tempWrap);
 
-    let imgData = '';
+    const cloneEl = el.cloneNode(true);
+    cloneEl.removeAttribute('id');
+    cloneEl.style.transform = 'none';
+    cloneEl.style.transformOrigin = 'top left';
+    tempWrap.appendChild(cloneEl);
 
-    try {
+    const capturePromise = (async () => {
+      try {
+        await ensureTemplatePreloaded();
+        const canvas = await captureTagElement(cloneEl);
+        return canvas.toDataURL('image/png');
+      } finally {
+        tempWrap.remove();
+      }
+    })();
 
-      const cloneEl = el.cloneNode(true);
+    const savePromise = persistCurrentTag()
+      .then((saved) => ({ ok: true, saved }))
+      .catch((err) => ({ ok: false, err }));
 
-      cloneEl.removeAttribute('id');
+    const [imgData, saveOutcome] = await Promise.all([capturePromise, savePromise]);
 
-      cloneEl.style.transform = 'none';
-
-      cloneEl.style.transformOrigin = 'top left';
-
-      tempWrap.appendChild(cloneEl);
-
-      await new Promise(resolve => setTimeout(resolve, 50));
-
-      const canvas = await captureTagElement(cloneEl);
-
-      imgData = canvas.toDataURL('image/png');
-
-    } finally {
-
-      tempWrap.remove();
-
+    if (saveOutcome.ok) {
+      updateTagPreviewInit();
+      updatePreview();
+      toast(`Tag printed and saved: ${saveOutcome.saved.name} (${saveOutcome.saved.ref}). View in Manage Tags.`, 'success');
+    } else {
+      toast('Tag prepared for printing, but could not be saved: ' + (saveOutcome.err?.message || 'Unknown error'), 'error');
+      console.error(saveOutcome.err);
     }
 
-    await printTagImage(imgData, `KSG Tag ${currentRef || ''}`);
+    await printTagImage(imgData, `KSG Tag ${printedRef || ''}`);
 
   } catch(e) {
 
@@ -5744,8 +5798,6 @@ async function downloadModalPDF(){
       const tagEl = tempWrap.querySelector('.id-tag');
 
       if(!tagEl) throw new Error('Could not prepare tag for PDF.');
-
-      await new Promise(resolve => setTimeout(resolve, 50));
 
       const canvas = await captureTagElement(tagEl);
 
@@ -5840,8 +5892,6 @@ async function printModal(){
 
       if(!tagEl) throw new Error('Could not prepare tag for printing.');
 
-      await new Promise(resolve => setTimeout(resolve, 50));
-
       const canvas = await captureTagElement(tagEl);
 
       imgData = canvas.toDataURL('image/png');
@@ -5881,7 +5931,7 @@ window.printModal = printModal;
 
 let filteredTags = [];
 
-let filterCache = { q: '', cat: '', status: '', tagsHash: '' };
+let filterCache = { q: '', cat: '', status: '', tagsVersion: -1 };
 
 
 
@@ -5893,33 +5943,23 @@ function applyTagFilters(){
 
   const status = document.getElementById('filter-status')?.value || '';
 
-  
-
-  // Create hash of current state for cache comparison
-
-  const tagsHash = STATE.tags.length + '-' + STATE.tags[0]?.id;
-
-  const cacheKey = `${q}|${cat}|${status}|${tagsHash}`;
-
-  
+  const tagsVersion = STATE.tagsVersion || 0;
 
   // Return cached result if nothing changed
 
-  if(filterCache.q === q && filterCache.cat === cat && filterCache.status === status && filterCache.tagsHash === tagsHash){
+  if(filterCache.q === q && filterCache.cat === cat && filterCache.status === status && filterCache.tagsVersion === tagsVersion){
 
     return;
 
   }
 
-  
-
-  filterCache = { q, cat, status, tagsHash };
+  filterCache = { q, cat, status, tagsVersion };
 
   
 
   filteredTags = STATE.tags.filter(t=>{
 
-    const matchQ = !q || t.full_name.toLowerCase().includes(q) || t.id_number.toLowerCase().includes(q) || (t.department||'').toLowerCase().includes(q) || t.reference_number.toLowerCase().includes(q);
+    const matchQ = !q || (t.full_name||'').toLowerCase().includes(q) || (t.id_number||'').toLowerCase().includes(q) || (t.department||'').toLowerCase().includes(q) || (t.reference_number||'').toLowerCase().includes(q);
 
     const matchCat = !cat || t.category===cat;
 
@@ -5954,6 +5994,12 @@ function updateBulkDownloadButton(){
   btn.disabled = count === 0;
 
   btn.textContent = count ? `📄 Download Selected Tags (${count})` : '📄 Download Selected Tags (PDF)';
+
+  const printBtn = document.getElementById('bulk-print-btn');
+  if (printBtn) {
+    printBtn.disabled = count === 0;
+    printBtn.textContent = count ? `🖨️ Print Selected Tags (${count})` : '🖨️ Print Selected Tags';
+  }
 
   // Update bulk delete button (Admin only)
   const deleteBtn = document.getElementById('bulk-delete-btn');
@@ -6106,7 +6152,7 @@ function filterTags(search){
 
     renderManageTable();
 
-  }, 100);
+  }, 50);
 
 }
 
@@ -6114,11 +6160,17 @@ window.filterTags = filterTags;
 
 
 
+let lastSyncedCatVersion = -1;
+
 function syncCategoryFilterOptions(){
 
   const sel = document.getElementById('filter-cat');
 
   if (!sel) return;
+
+  const currentVersion = STATE.tagsVersion || 0;
+  if (lastSyncedCatVersion === currentVersion) return;
+  lastSyncedCatVersion = currentVersion;
 
   const currentVal = sel.value;
 
@@ -6218,31 +6270,35 @@ function renderManageTable(){
 
     const t = page[i];
 
-    const dateStr = new Date(t.date_generated).toLocaleDateString('en-GB');
+    const dateStr = formatDateGB(t.date_generated);
 
     const tr = document.createElement('tr');
 
+    const safeId = escapeHtml(String(t.id));
+    const safeIdAttr = escapeHtml(String(t.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    const catSlug = String(t.category || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+
     tr.innerHTML = `
 
-      <td><input type="checkbox" data-tag-id="${t.id}" ${selectedIds.has(String(t.id)) ? 'checked' : ''} onchange="toggleTagSelection('${t.id}', this.checked)" aria-label="Select tag ${t.reference_number || t.full_name || t.id}"></td>
+      <td><input type="checkbox" data-tag-id="${safeId}" ${selectedIds.has(String(t.id)) ? 'checked' : ''} onchange="toggleTagSelection('${safeIdAttr}', this.checked)" aria-label="Select tag ${escapeHtml(t.reference_number || t.full_name || t.id)}"></td>
 
       <td>${start + i + 1}</td>
 
-      <td><strong>${t.full_name}</strong></td>
+      <td><strong>${escapeHtml(t.full_name || '')}</strong></td>
 
-      <td>${t.department || '—'}</td>
+      <td>${escapeHtml(t.department || '—')}</td>
 
-      <td><span class="badge badge-${(t.category||'').toLowerCase()}">${t.category || ''}</span></td>
+      <td><span class="badge badge-${catSlug}">${escapeHtml(t.category || '')}</span></td>
 
-      <td>${dateStr}</td>
+      <td>${escapeHtml(dateStr)}</td>
 
       <td>
 
         <div class="action-btns">
 
-          <button class="btn btn-icon btn-outline btn-sm" onclick="viewTag('${t.id}')" title="View">👁️</button>
+          <button class="btn btn-icon btn-outline btn-sm" onclick="viewTag('${safeIdAttr}')" title="View">👁️</button>
 
-          <button class="btn btn-icon btn-outline btn-sm" onclick="editTag('${t.id}')" title="Edit">✏️</button>
+          <button class="btn btn-icon btn-outline btn-sm" onclick="editTag('${safeIdAttr}')" title="Edit">✏️</button>
 
         </div>
 
@@ -6397,7 +6453,7 @@ function buildTagHTML(t){
 
           <span class="tag-ref">${escapeHtml(t.reference_number)}</span>
 
-          <span class="tag-date">${new Date(t.date_generated).toLocaleDateString('en-GB')}</span>
+          <span class="tag-date">${formatDateGB(t.date_generated)}</span>
 
         </div>
 
@@ -6417,13 +6473,13 @@ function buildTagHTML(t){
     deptTop = '269px';
     categoryHtml = '';
 
-    pnoHtml = `<div class="tag-pno" style="top: ${pnoStyleObj.top}px !important; left: ${pnoStyleObj.left}px !important; font-size: ${pnoStyleObj.size}px !important; font-weight: ${pnoStyleObj.w} !important; letter-spacing: ${pnoStyleObj.ls}px !important; font-family: ${pnoStyleObj.ff} !important; transform: none !important; text-align: left !important;">P/No: <span style="margin-left: 2px;">${p_number || ''}</span></div>`;
-    idnoHtml = `<div class="tag-idno" style="top: ${idnoStyleObj.top}px !important; left: ${idnoStyleObj.left}px !important; font-size: ${idnoStyleObj.size}px !important; font-weight: ${idnoStyleObj.w} !important; letter-spacing: ${idnoStyleObj.ls}px !important; font-family: ${idnoStyleObj.ff} !important; transform: none !important; text-align: left !important;">ID/No: <span style="margin-left: 2px;">${id_number_value || ''}</span></div>`;
+    pnoHtml = `<div class="tag-pno" style="top: ${pnoStyleObj.top}px !important; left: ${pnoStyleObj.left}px !important; font-size: ${pnoStyleObj.size}px !important; font-weight: ${pnoStyleObj.w} !important; letter-spacing: ${pnoStyleObj.ls}px !important; font-family: ${pnoStyleObj.ff} !important; transform: none !important; text-align: left !important;">P/No: <span style="margin-left: 2px;">${escapeHtml(p_number || '')}</span></div>`;
+    idnoHtml = `<div class="tag-idno" style="top: ${idnoStyleObj.top}px !important; left: ${idnoStyleObj.left}px !important; font-size: ${idnoStyleObj.size}px !important; font-weight: ${idnoStyleObj.w} !important; letter-spacing: ${idnoStyleObj.ls}px !important; font-family: ${idnoStyleObj.ff} !important; transform: none !important; text-align: left !important;">ID/No: <span style="margin-left: 2px;">${escapeHtml(id_number_value || '')}</span></div>`;
 
     // Hide department for Staff category
     deptHtml = '';
 
-    nameDisplay = `Name: ${(t.full_name||'').toUpperCase()}`;
+    nameDisplay = `Name: ${escapeHtml((t.full_name||'').toUpperCase())}`;
 
     nameStyle = `top: ${nameStyleObj.top}px !important; left: ${nameStyleObj.left}px !important; font-size: ${nameStyleObj.size}px !important; font-weight: ${nameStyleObj.w} !important; letter-spacing: ${nameStyleObj.ls}px !important; transform: none !important; text-align: left !important;`;
 
@@ -6433,7 +6489,7 @@ function buildTagHTML(t){
       const picH = savedLayout?.picH || 130;
       const picTop = savedLayout?.picTop ?? 228;
       const picLeft = savedLayout?.picLeft ?? 398;
-      pictureHtml = `<div class="tag-picture" style="position: absolute; display: block; top: ${picTop}px; left: ${picLeft}px; width: ${picW}px; height: ${picH}px; transform: translate(-50%, -50%); border: 2px solid #000; z-index: 4;"><img src="${picture_data}" alt="Profile Picture" style="display: block; width: 100%; height: 100%; object-fit: cover;"></div>`;
+      pictureHtml = `<div class="tag-picture" style="position: absolute; display: block; top: ${picTop}px; left: ${picLeft}px; width: ${picW}px; height: ${picH}px; transform: translate(-50%, -50%); border: 2px solid #000; z-index: 4;"><img src="${escapeHtml(picture_data)}" alt="Profile Picture" style="display: block; width: 100%; height: 100%; object-fit: cover;"></div>`;
     } else {
       pictureHtml = '';
     }
@@ -6444,15 +6500,15 @@ function buildTagHTML(t){
 
     deptTop = '269px';
 
-    categoryHtml = `<div class="tag-position">${cat.toUpperCase()}</div>`;
+    categoryHtml = `<div class="tag-position">${escapeHtml(cat.toUpperCase())}</div>`;
 
     // Only show P/No and ID/No for Staff category
     pnoHtml = '';
     idnoHtml = '';
 
-    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important; font-size: 31px !important;">${(t.department||'—').toUpperCase()}</div>`;
+    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important; font-size: 31px !important;">${escapeHtml((t.department||'—').toUpperCase())}</div>`;
 
-    nameDisplay = (t.full_name||'').toUpperCase();
+    nameDisplay = escapeHtml((t.full_name||'').toUpperCase());
 
     nameStyle = `top: ${nameTop} !important; font-size: 31px !important;`;
 
@@ -6470,9 +6526,9 @@ function buildTagHTML(t){
     pnoHtml = '';
     idnoHtml = '';
 
-    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important; font-size: 31px !important;">${(t.department||'—').toUpperCase()}</div>`;
+    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important; font-size: 31px !important;">${escapeHtml((t.department||'—').toUpperCase())}</div>`;
 
-    nameDisplay = (t.full_name||'').toUpperCase();
+    nameDisplay = escapeHtml((t.full_name||'').toUpperCase());
 
     nameStyle = `top: ${nameTop} !important; font-size: 31px !important;`;
 
@@ -6484,15 +6540,15 @@ function buildTagHTML(t){
 
     deptTop = '269px';
 
-    categoryHtml = `<div class="tag-position">${cat.toUpperCase()}</div>`;
+    categoryHtml = `<div class="tag-position">${escapeHtml(cat.toUpperCase())}</div>`;
 
     // Only show P/No and ID/No for Staff category
     pnoHtml = '';
     idnoHtml = '';
 
-    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important">${(t.department||'—').toUpperCase()}</div>`;
+    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important">${escapeHtml((t.department||'—').toUpperCase())}</div>`;
 
-    nameDisplay = (t.full_name||'').toUpperCase();
+    nameDisplay = escapeHtml((t.full_name||'').toUpperCase());
 
     nameStyle = `top: ${nameTop} !important;`;
 
@@ -6510,9 +6566,9 @@ function buildTagHTML(t){
     pnoHtml = '';
     idnoHtml = '';
 
-    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important">${(t.department||'—').toUpperCase()}</div>`;
+    deptHtml = `<div class="tag-dept" style="top: ${deptTop} !important">${escapeHtml((t.department||'—').toUpperCase())}</div>`;
 
-    nameDisplay = (t.full_name||'').toUpperCase();
+    nameDisplay = escapeHtml((t.full_name||'').toUpperCase());
 
     nameStyle = `top: ${nameTop} !important;`;
 
@@ -6532,7 +6588,7 @@ function buildTagHTML(t){
 
       <div class="tag-ksg"><img src="${KSG_LOGO}" alt="KSG Logo"></div>
 
-      <div class="tag-org-name" style="color: #5E4A27 !important;">${(STATE.settings.org||'KENYA SCHOOL OF GOVERNMENT').toUpperCase()}</div>
+      <div class="tag-org-name" style="color: #5E4A27 !important;">${escapeHtml((STATE.settings.org||'KENYA SCHOOL OF GOVERNMENT').toUpperCase())}</div>
 
       <div class="tag-name" style="${nameStyle}">${nameDisplay}</div>
 
@@ -6548,7 +6604,7 @@ function buildTagHTML(t){
 
       <div class="tag-meta-strip">
 
-        <span class="tag-ref">${t.reference_number}</span>
+        <span class="tag-ref">${escapeHtml(t.reference_number || '')}</span>
 
         <span class="tag-date">${new Date(t.date_generated).toLocaleDateString('en-GB')}</span>
 
@@ -6751,15 +6807,18 @@ async function saveEdit(){
 
   try {
 
-    await KSGDb.updateTag(t);
+    const updated = await KSGDb.updateTag(t);
 
     if (isCustomTag) await KSGDb.upsertSettings(STATE.settings).catch(() => {});
 
-    // Reload from Supabase to ensure all admins see the same data
+    const idx = STATE.tags.findIndex(x => String(x.id) === String(t.id));
+    if (idx !== -1 && updated) {
+      STATE.tags[idx] = updated;
+    }
 
-    await loadFromSupabase();
+    bumpTagsVersion();
 
-    saveLocal();
+    saveLocal({ tags: true });
 
     refreshTagDataViews();
 
@@ -6788,6 +6847,10 @@ async function downloadEditPDF(){
   const posEl = document.getElementById('edit-pos');
 
   const statusEl = document.getElementById('edit-status');
+
+  const pnoEl = document.getElementById('edit-pno');
+
+  const idnoEl = document.getElementById('edit-idno');
 
   
 
@@ -6824,41 +6887,39 @@ async function downloadEditPDF(){
     tempTag.department = deptEl.value;
 
     tempTag.position = posEl.value;
+
+    if (t.category === 'Staff' || t.category === 'Custom') {
+      tempTag.p_number = pnoEl?.value.trim() || '';
+      tempTag.id_number_value = idnoEl?.value.trim() || '';
+    }
   }
 
   tempTag.status = statusEl.value;
 
-  
+  const tempWrap = document.createElement('div');
+  tempWrap.style.position = 'fixed';
+  tempWrap.style.left = '-9999px';
+  tempWrap.style.top = '0';
+  tempWrap.style.width = '510px';
+  tempWrap.style.background = '#ffffff';
+  tempWrap.style.zIndex = '-1';
 
   try {
 
-    const tempWrap = document.createElement('div');
-
-    tempWrap.style.position = 'fixed';
-
-    tempWrap.style.left = '-9999px';
-
-    tempWrap.style.top = '0';
-
-    tempWrap.style.width = '510px';
-
-    tempWrap.style.background = '#ffffff';
-
-    tempWrap.style.zIndex = '-1';
+    await ensureTemplatePreloaded();
 
     document.body.appendChild(tempWrap);
 
-    
-
     tempWrap.innerHTML = buildTagHTML(tempTag);
 
-    if (previousLines) savedLayout.lines = previousLines;
+    if (previousLines) {
+      savedLayout.lines = previousLines;
+      previousLines = null;
+    }
 
     const tagEl = tempWrap.querySelector('.id-tag');
 
     if (!tagEl) {
-
-      document.body.removeChild(tempWrap);
 
       toast('Failed to generate tag preview.', 'error');
 
@@ -6866,15 +6927,7 @@ async function downloadEditPDF(){
 
     }
 
-    
-
-    await new Promise(resolve => setTimeout(resolve, 50));
-
     const canvas = await captureTagElement(tagEl);
-
-    document.body.removeChild(tempWrap);
-
-    
 
     const JsPDF = getJsPDF();
 
@@ -6892,17 +6945,19 @@ async function downloadEditPDF(){
 
     pdf.save(`KSG-Tag-${tempTag.reference_number}.pdf`);
 
-    
-
     toast('PDF downloaded successfully!', 'success');
 
   } catch(e) {
 
-    if (previousLines) savedLayout.lines = previousLines;
-
     toast('Failed to generate PDF: ' + (e.message || 'Unknown error'), 'error');
 
     console.error(e);
+
+  } finally {
+
+    if (previousLines) savedLayout.lines = previousLines;
+
+    if (tempWrap.parentNode) tempWrap.remove();
 
   }
 
@@ -6953,10 +7008,9 @@ async function confirmDelete(){
       const selectAllCheckbox = document.getElementById('select-all-visible');
       if(selectAllCheckbox) selectAllCheckbox.checked = false;
 
-      try{ await loadFromSupabase(); }catch(_){}
-
       STATE.tags = STATE.tags.filter(t => !idSet.has(String(t.id)));
-      saveLocal();
+      bumpTagsVersion();
+      saveLocal({ tags: true });
       refreshTagDataViews();
 
       closeModal('modal-delete');
@@ -6970,11 +7024,10 @@ async function confirmDelete(){
 
       await KSGDb.deleteTag(id);
 
-      try{ await loadFromSupabase(); }catch(_){}
-
       STATE.tags = STATE.tags.filter(x => String(x.id) !== String(id));
       STATE.selectedTagIds = (STATE.selectedTagIds || []).filter(sid => String(sid) !== String(id));
-      saveLocal();
+      bumpTagsVersion();
+      saveLocal({ tags: true });
       refreshTagDataViews();
 
       if(t) logActivity(`Deleted 1 tag: ${t.full_name} (${t.reference_number}) - Category: ${t.category}`, 'tag_deleted');
@@ -7110,29 +7163,29 @@ async function downloadSelectedTags(){
 
     try {
 
-      let canvasHeight = 0;
-
-      console.log('Starting to process', selectedTags.length, 'tags');
+      await ensureTemplatePreloaded();
 
       if (typeof buildTagHTML !== 'function') {
-        console.error('buildTagHTML is not a function');
         toast('Tag building function not loaded. Please refresh the page.', 'error');
         return;
       }
+      if (typeof captureTagElement !== 'function') {
+        toast('Image capture function not loaded. Please refresh the page.', 'error');
+        return;
+      }
+
+      const imgH = 55;
+      const yPositions = [margin, margin + imgH + rowGap, margin + (imgH + rowGap) * 2, margin + (imgH + rowGap) * 3];
 
       for (let index = 0; index < selectedTags.length; index++) {
 
         const tag = selectedTags[index];
-
-        const pageIndex = Math.floor(index / 8);
 
         const positionIndex = index % 8;
 
         const rowIndex = Math.floor(positionIndex / 2);
 
         const colIndex = positionIndex % 2;
-
-        console.log('Processing tag', index + 1, 'of', selectedTags.length);
 
         if (index > 0 && positionIndex === 0) {
 
@@ -7144,36 +7197,17 @@ async function downloadSelectedTags(){
 
         const tagEl = tempWrap.querySelector('.id-tag');
 
-        if (!tagEl) {
-          console.error('Could not find .id-tag element for tag', index);
-          continue;
-        }
+        if (!tagEl) continue;
 
-
-        await new Promise(resolve => setTimeout(resolve, 50));
-
-        if (typeof captureTagElement !== 'function') {
-          console.error('captureTagElement is not a function');
-          toast('Image capture function not loaded. Please refresh the page.', 'error');
-          return;
+        if (index > 0 && index % 4 === 0) {
+          await new Promise(r => requestAnimationFrame(r));
         }
 
         const canvas = await captureTagElement(tagEl);
 
-        if (!canvas) {
-          console.error('Failed to capture canvas for tag', index);
-          continue;
-        }
+        if (!canvas) continue;
 
         const imgData = canvas.toDataURL('image/png');
-
-        
-
-        const imgH = 55;
-
-        const yPositions = [margin, margin + imgH + rowGap, margin + (imgH + rowGap) * 2, margin + (imgH + rowGap) * 3];
-
-
 
         pdf.addImage(imgData, 'PNG', xPositions[colIndex], yPositions[rowIndex], imgW, imgH);
 
@@ -7203,7 +7237,127 @@ async function downloadSelectedTags(){
 
 // Export downloadSelectedTags to global scope
 window.downloadSelectedTags = downloadSelectedTags;
-console.log('downloadSelectedTags exported to window');
+
+async function printSelectedTags(){
+  const selectedSet = new Set((STATE.selectedTagIds || []).map(String));
+  const selectedTags = STATE.tags.filter((t) => selectedSet.has(String(t.id)));
+
+  if (!selectedTags.length) {
+    toast('Select at least one tag to print.', 'error');
+    return;
+  }
+
+  const printBtn = document.getElementById('bulk-print-btn');
+  if (printBtn) {
+    printBtn.disabled = true;
+    printBtn.textContent = '⏳ Preparing...';
+  }
+
+  try {
+    if (typeof buildTagHTML !== 'function') {
+      toast('Tag building function not loaded. Please refresh the page.', 'error');
+      return;
+    }
+    if (typeof captureTagElement !== 'function') {
+      toast('Image capture function not loaded. Please refresh the page.', 'error');
+      return;
+    }
+
+    await ensureTemplatePreloaded();
+
+    const capturedImages = [];
+    const tempWrap = document.createElement('div');
+    tempWrap.style.position = 'fixed';
+    tempWrap.style.left = '-9999px';
+    tempWrap.style.top = '0';
+    tempWrap.style.width = '510px';
+    tempWrap.style.background = '#ffffff';
+    tempWrap.style.zIndex = '-1';
+    document.body.appendChild(tempWrap);
+
+    try {
+      for (let index = 0; index < selectedTags.length; index++) {
+        const tag = selectedTags[index];
+        tempWrap.innerHTML = buildTagHTML(tag);
+        const tagEl = tempWrap.querySelector('.id-tag');
+        if (!tagEl) continue;
+
+        if (index > 0 && index % 4 === 0) {
+          await new Promise(r => requestAnimationFrame(r));
+        }
+        const canvas = await captureTagElement(tagEl);
+        if (!canvas) continue;
+
+        capturedImages.push({
+          src: canvas.toDataURL('image/png'),
+          alt: `KSG Tag ${tag.reference_number || tag.full_name || ''}`.trim()
+        });
+      }
+    } finally {
+      tempWrap.remove();
+    }
+
+    if (!capturedImages.length) {
+      toast('Could not prepare selected tags for printing.', 'error');
+      return;
+    }
+
+    const existingSheet = document.getElementById('print-sheet');
+    if (existingSheet) existingSheet.remove();
+    document.body.classList.remove('printing-modal');
+
+    const sheet = document.createElement('div');
+    sheet.id = 'print-sheet';
+    sheet.className = 'print-sheet--multi';
+
+    const imgPromises = capturedImages.map(({ src, alt }) => {
+      const img = document.createElement('img');
+      img.className = 'print-sheet-tag';
+      img.alt = alt;
+      sheet.appendChild(img);
+
+      return new Promise((resolve) => {
+        img.onload = resolve;
+        img.onerror = resolve;
+        img.src = src;
+        if (img.complete) resolve();
+      });
+    });
+
+    document.body.appendChild(sheet);
+    await Promise.all(imgPromises);
+
+    const imgs = Array.from(sheet.querySelectorAll('img'));
+    await Promise.all(imgs.map((img) => {
+      if (typeof img.decode === 'function') {
+        return img.decode().catch(() => {});
+      }
+      return Promise.resolve();
+    }));
+
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    document.body.classList.add('printing-modal');
+
+    const cleanup = () => {
+      document.body.classList.remove('printing-modal');
+      if (sheet.parentNode) sheet.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+
+    window.addEventListener('afterprint', cleanup, { once: true });
+    toast(`Printing ${capturedImages.length} selected tag(s)...`, 'success');
+    logActivity(`Printed ${capturedImages.length} selected tag(s)`, 'print');
+    window.print();
+  } catch (error) {
+    console.error(error);
+    toast('Failed to print selected tags: ' + (error.message || 'Unknown error'), 'error');
+  } finally {
+    updateBulkDownloadButton();
+  }
+}
+
+window.printSelectedTags = printSelectedTags;
 
 // Test function accessibility
 window.testDownloadSelectedTags = function() {
@@ -7254,9 +7408,17 @@ async function exportPDFReport(){
 
   if(!STATE.tags.length){ toast('No data to export.','error'); return; }
 
-  const {jsPDF}=window.jspdf;
+  let JsPDF;
+  try {
+    JsPDF = getJsPDF();
+  } catch (e) {
+    toast(e.message || 'PDF library failed to load.', 'error');
+    return;
+  }
 
-  const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
+  try {
+
+  const pdf=new JsPDF({orientation:'portrait',unit:'mm',format:'a4'});
 
   pdf.setFillColor(10,22,40); pdf.rect(0,0,210,40,'F');
 
@@ -7317,6 +7479,11 @@ async function exportPDFReport(){
 
   toast('PDF report exported!','success');
 
+  } catch (e) {
+    toast('Failed to export PDF report: ' + (e.message || 'Unknown error'), 'error');
+    console.error(e);
+  }
+
 }
 
 window.exportPDFReport = exportPDFReport;
@@ -7331,7 +7498,7 @@ function handleDragLeave(){ document.getElementById('drop-zone').classList.remov
 
 function handleDrop(e){ e.preventDefault(); document.getElementById('drop-zone').classList.remove('dragover'); const f=e.dataTransfer.files[0]; if(f) processBulkFile(f); }
 
-function handleFileUpload(e){ const f=e.target.files[0]; if(f) processBulkFile(f); }
+function handleFileUpload(e){ const f=e.target.files[0]; if(f) processBulkFile(f); e.target.value=''; }
 
 window.handleDragOver = handleDragOver;
 window.handleDragLeave = handleDragLeave;
@@ -7432,41 +7599,86 @@ function processBulkFile(file){
 
 
 
+const BULK_ALLOWED_CATEGORIES = new Map([
+  ['attachee', 'Attachee'],
+  ['attachees', 'Attachee'],
+  ['intern', 'Intern'],
+  ['interns', 'Intern'],
+]);
+
+function normalizeBulkCategory(rawCategory){
+  const key = String(rawCategory || '').trim().toLowerCase();
+  return BULK_ALLOWED_CATEGORIES.get(key) || '';
+}
+
+function findBulkColumnKey(keys, aliases){
+  for (let i = 0; i < aliases.length; i++) {
+    const normalizedAlias = normalizeBulkHeader(aliases[i]);
+    const match = keys.find((key) => normalizeBulkHeader(key) === normalizedAlias);
+    if (match !== undefined) return match;
+  }
+  return null;
+}
+
 function renderBulkPreview(data){
 
   const tbody=document.getElementById('bulk-preview-body');
 
-  document.getElementById('bulk-count').textContent=`${data.length} records`;
-
   document.getElementById('bulk-gen-actions').style.display='flex';
 
   const btnGen=document.getElementById('btn-bulk-gen');
-  const btnRegen=document.getElementById('btn-bulk-regen');
 
+  const rawKeys = data[0] ? Object.keys(data[0]) : [];
   const requiredCols=['fullname','department','category'];
-
-  const headers=data[0]?Object.keys(data[0]).map(normalizeBulkHeader):[];
-
+  const headers=rawKeys.map(normalizeBulkHeader);
   const hasAll=requiredCols.every(c=>headers.includes(c));
 
-  if(!hasAll){ toast('Missing required columns. Required: full_name, department, category.','error'); btnGen.disabled=true; btnRegen.disabled=true; return; }
+  if(!hasAll){
+    document.getElementById('bulk-count').textContent=`${data.length} records`;
+    toast('Missing required columns. Required: full_name, department, category.','error');
+    if(btnGen) btnGen.disabled=true;
+    return;
+  }
 
-  btnGen.disabled=false;
-  btnRegen.disabled=false;
+  const nameKey = findBulkColumnKey(rawKeys, ['full_name','full name','fullname','name']);
+  const deptKey = findBulkColumnKey(rawKeys, ['department']);
+  const catKey = findBulkColumnKey(rawKeys, ['category']);
 
-  tbody.innerHTML=data.map((row)=>{
+  let validCount = 0;
+  let invalidCategoryCount = 0;
+  const rowsHtml = new Array(data.length);
 
-    const n=getBulkRowValue(row, ['full_name','full name','fullname','name']);
+  for (let idx = 0; idx < data.length; idx++) {
+    const row = data[idx] || {};
+    const n = String((nameKey ? row[nameKey] : '') || '').trim();
+    const d = String((deptKey ? row[deptKey] : '') || '').trim();
+    const rawCat = String((catKey ? row[catKey] : '') || '').trim();
+    const cat = normalizeBulkCategory(rawCat);
 
-    const d=getBulkRowValue(row, ['department']);
+    const isValid = Boolean(n && d && cat);
+    if (isValid) validCount++;
+    else if (rawCat && !cat) invalidCategoryCount++;
 
-    const cat=getBulkRowValue(row, ['category']);
+    const catBadge = cat
+      ? `<span class="badge badge-${cat.toLowerCase()}">${escapeHtml(cat)}</span>`
+      : `<span class="badge" style="background:rgba(231,76,60,0.12);color:var(--ksg-danger);">${escapeHtml(rawCat || 'Missing')} (Only Attachee/Intern)</span>`;
 
-    const valid=n&&d&&cat;
+    rowsHtml[idx] = `<tr${isValid ? '' : ' style="opacity:0.6;"'}><td>${escapeHtml(n || '—')}</td><td>${escapeHtml(d || '—')}</td><td>${catBadge}</td></tr>`;
+  }
 
-    return `<tr><td>${n}</td><td>${d}</td><td><span class="badge badge-${(cat||'').toLowerCase()}">${cat}</span></td></tr>`;
+  tbody.innerHTML = rowsHtml.join('');
 
-  }).join('');
+  document.getElementById('bulk-count').textContent = validCount === data.length
+    ? `${data.length} records`
+    : `${validCount} valid / ${data.length} records`;
+
+  if(btnGen) btnGen.disabled = validCount === 0;
+
+  if (validCount === 0 && data.length > 0) {
+    toast('Bulk generation only applies to Attachee and Intern tags. No valid records found.', 'error');
+  } else if (invalidCategoryCount > 0) {
+    toast(`${invalidCategoryCount} row(s) skipped — bulk generation only applies to Attachee and Intern tags.`, 'info');
+  }
 
 }
 
@@ -7482,95 +7694,119 @@ function generateBulk(){
 
   const status=document.getElementById('bulk-status');
 
+  const rawKeys = Object.keys(STATE.bulkData[0] || {});
+  const nameKey = findBulkColumnKey(rawKeys, ['full_name','full name','fullname','name']);
+  const deptKey = findBulkColumnKey(rawKeys, ['department']);
+  const posKey = findBulkColumnKey(rawKeys, ['position']);
+  const catKey = findBulkColumnKey(rawKeys, ['category']);
+  const idKey = findBulkColumnKey(rawKeys, ['id_number','id number','id']);
+
+  const existingIdSet = new Set(STATE.tags.map(t => t.id_number));
+  const usedRefs = [];
+  const checkDup = !!STATE.settings.dup;
+  const createdBy = STATE.user?.email || 'system';
+  const nowIso = new Date().toISOString();
+  const baseTs = Date.now();
+
   let i=0, gen=0;
 
   const total=STATE.bulkData.length;
 
   const batch=[];
 
+  const CHUNK_SIZE = 100;
+
   function step(){
 
-    if(i>=total){
+    const end = Math.min(i + CHUNK_SIZE, total);
+    for (; i < end; i++) {
+      const row = STATE.bulkData[i] || {};
+      const n = String((nameKey ? row[nameKey] : '') || '').trim();
+      const d = String((deptKey ? row[deptKey] : '') || '').trim();
+      const p = String((posKey ? row[posKey] : '') || '').trim();
+      const cat = normalizeBulkCategory(catKey ? row[catKey] : '');
+      const id = String((idKey ? row[idKey] : '') || '').trim();
 
-      (async ()=>{
+      if (n && d && cat) {
+        const generatedId = id || `${baseTs}-${i}`;
+        if (!checkDup || !existingIdSet.has(generatedId)) {
+          existingIdSet.add(generatedId);
+          const ref = genRef(usedRefs);
+          usedRefs.push(ref);
+          const tag = {
+            reference_number: ref,
+            full_name: n,
+            department: d,
+            position: p || cat,
+            category: cat,
+            id_number: generatedId,
+            status: 'Active',
+            date_generated: nowIso,
+            created_by: createdBy
+          };
+          if (!KSGDb.enabled()) tag.id = baseTs + i;
+          batch.push(tag);
+          gen++;
+        }
+      }
+    }
 
-        try{
+    fill.style.width = ((i / total) * 100) + '%';
+    status.textContent = `Processing ${i}/${total}…`;
 
-          if(KSGDb.enabled() && batch.length){
+    if (i < total) {
+      requestAnimationFrame(step);
+      return;
+    }
 
-            const saved = await KSGDb.insertTags(batch, STATE.user.email, STATE.user.id);
+    (async ()=>{
 
-            STATE.tags.unshift(...saved);
+      try{
 
-          } else if(batch.length){
-
-            STATE.tags.unshift(...batch);
-
-          }
-
-          saveLocal();
-
-          STATE.currentPage = 1;
-
+        if(!batch.length){
           fill.style.width='100%';
+          status.textContent='No valid Attachee or Intern tags to generate.';
+          toast('Bulk generation only applies to Attachee and Intern tags.', 'error');
+          return;
+        }
 
-          status.textContent=`Done! Generated ${gen} tags.`;
+        if(KSGDb.enabled() && batch.length){
 
-          refreshTagDataViews();
+          const saved = await KSGDb.insertTags(batch, STATE.user.email, STATE.user.id);
 
-          toast(`${gen} tags generated successfully!`,'success');
+          STATE.tags.unshift(...saved);
 
-          if(gen > 0) logActivity(`Generated ${gen} tag${gen === 1 ? '' : 's'} (Bulk import)`, 'tag_generated');
+        } else if(batch.length){
 
-        }catch(e){
-
-          status.textContent='Error saving to database.';
-
-          toast('Bulk save failed: '+e.message, 'error');
+          STATE.tags.unshift(...batch);
 
         }
 
-      })();
+        bumpTagsVersion();
 
-      return;
+        saveLocal({ tags: true });
 
-    }
+        STATE.currentPage = 1;
 
-    const row=STATE.bulkData[i];
+        fill.style.width='100%';
 
-    const n=getBulkRowValue(row, ['full_name','full name','fullname','name']);
+        status.textContent=`Done! Generated ${gen} tags.`;
 
-    const d=getBulkRowValue(row, ['department']);
+        refreshTagDataViews();
 
-    const p=getBulkRowValue(row, ['position']);
+        toast(`${gen} tags generated successfully!`,'success');
 
-    const cat=getBulkRowValue(row, ['category']);
+        if(gen > 0) logActivity(`Generated ${gen} tag${gen === 1 ? '' : 's'} (Bulk import)`, 'tag_generated');
 
-    const id=getBulkRowValue(row, ['id_number','id number','id']);
+      }catch(e){
 
-    if(n&&d){
+        status.textContent='Error saving to database.';
 
-      const generatedId = id || `${Date.now()}-${i}`;
-
-      // Check for duplicates based on settings
-      if(!STATE.settings.dup || !STATE.tags.find(t=>t.id_number===generatedId)){
-
-        const tag={reference_number:genRef(),full_name:n,department:d,position:p,category:cat||'',id_number:generatedId,status:'Active',date_generated:new Date().toISOString(),created_by:STATE.user.email};
-
-        if(!KSGDb.enabled()) tag.id=Date.now()+i;
-
-        batch.push(tag);
-
-        gen++;
+        toast('Bulk save failed: '+e.message, 'error');
 
       }
 
-    }
-
-    i++; fill.style.width=((i/total)*100)+'%'; status.textContent=`Processing ${i}/${total}…`;
-
-    // Process faster - reduce timeout from 20ms to 5ms for better performance
-    setTimeout(step,5);
+    })();
 
   }
 
@@ -7580,7 +7816,16 @@ function generateBulk(){
 
 
 
-function clearBulk(){ STATE.bulkData=[]; document.getElementById('bulk-preview-body').innerHTML='<tr><td colspan="3"><div class="empty-state"><div class="empty-icon">📤</div><p>Upload a file to preview data</p></div></td></tr>'; document.getElementById('bulk-count').textContent='0 records'; document.getElementById('bulk-progress').style.display='none'; document.getElementById('bulk-file').value=''; }
+function clearBulk(){
+  STATE.bulkData=[];
+  document.getElementById('bulk-preview-body').innerHTML='<tr><td colspan="3"><div class="empty-state"><div class="empty-icon">📤</div><p>Upload a file to preview data</p></div></td></tr>';
+  document.getElementById('bulk-count').textContent='0 records';
+  document.getElementById('bulk-progress').style.display='none';
+  document.getElementById('bulk-gen-actions').style.display='none';
+  document.getElementById('bulk-file').value='';
+  const btnGen=document.getElementById('btn-bulk-gen');
+  if(btnGen) btnGen.disabled=true;
+}
 
 window.clearBulk = clearBulk;
 
@@ -7588,7 +7833,7 @@ window.clearBulk = clearBulk;
 
 function downloadTemplate(){
 
-  const csv='full_name,department,category\nJohn Doe,ICT Department,Staff\nJane Smith,Finance & Accounts,Intern';
+  const csv='full_name,department,category\nJohn Doe,ICT,Attachee\nJane Smith,Finance & Accounts,Intern';
 
   const a=document.createElement('a'); a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv); a.download='KSG_Bulk_Template.csv'; a.click();
 
@@ -7600,7 +7845,7 @@ window.downloadTemplate = downloadTemplate;
 
 // ─── DASHBOARD ────────────────────────────────
 
-const TAG_CATEGORIES = ['Staff','Intern','Attachee'];
+const TAG_CATEGORIES = ['Staff','Intern','Attachee','Custom'];
 const EXCLUDED_BREAKDOWN_CATS = new Set(['unknown', 'visitor', 'visitors', 'student', 'trainer']);
 
 
@@ -7881,21 +8126,24 @@ function updateDashboard(){
 
   } else {
 
-    tbody.innerHTML = recent.map(t => `
+    tbody.innerHTML = recent.map(t => {
+      const catSlug = String(t.category || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      return `
 
       <tr>
 
-        <td><strong>${t.full_name}</strong></td>
+        <td><strong>${escapeHtml(t.full_name || '')}</strong></td>
 
-        <td><span class="badge badge-${(t.category||'').toLowerCase()}">${t.category||''}</span></td>
+        <td><span class="badge badge-${catSlug}">${escapeHtml(t.category || '')}</span></td>
 
-        <td>${t.department||'—'}</td>
+        <td>${escapeHtml(t.department || '—')}</td>
 
-        <td>${new Date(t.date_generated).toLocaleDateString('en-GB')}</td>
+        <td>${formatDateGB(t.date_generated)}</td>
 
       </tr>
 
-    `).join('');
+    `;
+    }).join('');
 
   }
 
@@ -7911,11 +8159,13 @@ window.updateDashboard = updateDashboard;
 
 function renderCategoryChart(elId, counts = {}){
 
+  const baseNorms = new Set(TAG_CATEGORIES.map(c => c.toLowerCase()));
+
   const extraCats = Object.keys(counts || {}).filter(c => {
 
     const norm = String(c || '').trim().toLowerCase();
 
-    return norm && !EXCLUDED_BREAKDOWN_CATS.has(norm) && !TAG_CATEGORIES.includes(c);
+    return norm && !EXCLUDED_BREAKDOWN_CATS.has(norm) && !baseNorms.has(norm);
 
   });
 
@@ -7923,7 +8173,12 @@ function renderCategoryChart(elId, counts = {}){
 
   const colors = ['#1A3A6B','#27AE60','#8E44AD','#B7770D','#2980B9','#922B21','#C9A84C','#16A085'];
 
-  const values = cats.map(c => counts[c] || 0);
+  const values = cats.map(c => {
+    const norm = String(c || '').trim().toLowerCase();
+    return Object.entries(counts || {}).reduce((sum, [key, val]) => {
+      return String(key || '').trim().toLowerCase() === norm ? sum + (Number(val) || 0) : sum;
+    }, 0);
+  });
 
   const max = Math.max(...values, 1);
 
@@ -7956,6 +8211,7 @@ const ALLOWED_LOG_ACTIONS = new Set([
   'logout',
   'tag_generated',
   'tag_deleted',
+  'print',
   'user_approved',
   'user_rejected'
 ]);
@@ -8072,11 +8328,11 @@ function renderLogs(){
 
     filteredLogs = visibleLogs.filter(l => 
 
-      l.msg.toLowerCase().includes(searchTerm) || 
+      (l.msg || '').toLowerCase().includes(searchTerm) || 
 
-      l.user.toLowerCase().includes(searchTerm) || 
+      (l.user || '').toLowerCase().includes(searchTerm) || 
 
-      l.action.toLowerCase().includes(searchTerm)
+      (l.action || '').toLowerCase().includes(searchTerm)
 
     );
 
@@ -8100,7 +8356,7 @@ function renderLogs(){
 
     'login': '🔓', 'logout': '🔐', 'tag_generated': '🏷️',
 
-    'tag_deleted': '🗑️', 'user_approved': '✅', 'user_rejected': '❌'
+    'tag_deleted': '🗑️', 'print': '🖨️', 'user_approved': '✅', 'user_rejected': '❌'
 
   };
 
@@ -8110,14 +8366,15 @@ function renderLogs(){
 
     const icon = actionIcons[l.action] || '📝';
 
-    const time = new Date(l.time).toLocaleString();
+    const time = formatDateTimeLocal(l.time);
 
     const timeAgo = getTimeAgo(new Date(l.time));
 
-    const userDisplay = l.userName ? `${l.userName} (${l.user})` : l.user;
-    const roleDisplay = l.userRole ? `[${l.userRole.toUpperCase()}]` : '';
+    const userDisplay = l.userName ? `${l.userName} (${l.user || 'system'})` : (l.user || 'system');
+    const roleDisplay = l.userRole ? `[${String(l.userRole).toUpperCase()}]` : '';
+    const actionLabel = String(l.action || 'general').replace(/_/g, ' ').toUpperCase();
 
-    return `<div class="log-item"><div class="log-dot" style="background: var(--ksg-gold); font-size: 10px; display: flex; align-items: center; justify-content: center; color: white; text-align: center; padding: 1px;">${icon}</div><div style="flex:1;"><div class="log-text"><strong>${l.action.replace(/_/g, ' ').toUpperCase()}</strong> — ${l.msg}</div><div class="log-time">${time} (${timeAgo}) · ${userDisplay} ${roleDisplay}</div></div></div>`;
+    return `<div class="log-item"><div class="log-dot" style="background: var(--ksg-gold); font-size: 10px; display: flex; align-items: center; justify-content: center; color: white; text-align: center; padding: 1px;">${icon}</div><div style="flex:1;"><div class="log-text"><strong>${escapeHtml(actionLabel)}</strong> — ${escapeHtml(l.msg || '')}</div><div class="log-time">${escapeHtml(time)} (${escapeHtml(timeAgo)}) · ${escapeHtml(userDisplay)} ${escapeHtml(roleDisplay)}</div></div></div>`;
 
   }).join('');
 
@@ -8175,13 +8432,13 @@ function exportLogs(){
 
     ...visibleLogs.map(l => [
 
-      new Date(l.time).toLocaleString(),
+      formatDateTimeLocal(l.time),
 
-      l.user,
+      l.user || '',
 
-      l.action,
+      l.action || '',
 
-      '"' + l.msg.replace(/"/g, '""') + '"'
+      '"' + String(l.msg || '').replace(/"/g, '""') + '"'
 
     ].join(','))
 
@@ -8207,10 +8464,6 @@ function exportLogs(){
 
   document.body.removeChild(a);
 
-  
-
-  // logActivity(`Logs exported (${STATE.logs.length} entries)`, 'export');
-
   toast('Logs exported successfully! 📥', 'success');
 
 }
@@ -8220,6 +8473,10 @@ function exportLogs(){
 // Add search listener for logs with debounce
 
 document.addEventListener('DOMContentLoaded', () => {
+
+  if (window.supabase && window.supabase.createClient) {
+    KSGSupabase.init();
+  }
 
   const logsSearch = document.getElementById('logs-search');
 
@@ -8231,15 +8488,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if(debounceTimer) clearTimeout(debounceTimer);
 
-      debounceTimer = setTimeout(() => renderLogs(), 150);
+      debounceTimer = setTimeout(() => renderLogs(), 80);
 
     });
 
   }
-
-  
-
-  // Restore session on page load
 
   restoreSession();
 
@@ -8248,13 +8501,23 @@ document.addEventListener('DOMContentLoaded', () => {
   if (downloadBtn) {
     downloadBtn.addEventListener('click', function(e) {
       e.preventDefault();
-      console.log('Download button clicked');
-      console.log('downloadSelectedTags type:', typeof window.downloadSelectedTags);
       if (typeof window.downloadSelectedTags === 'function') {
         window.downloadSelectedTags();
       } else {
-        console.error('downloadSelectedTags is not available');
         toast('Download function not loaded. Please refresh the page.', 'error');
+      }
+    });
+  }
+
+  // Attach event listener for print selected tags button
+  const bulkPrintBtn = document.getElementById('bulk-print-btn');
+  if (bulkPrintBtn) {
+    bulkPrintBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      if (typeof window.printSelectedTags === 'function') {
+        window.printSelectedTags();
+      } else {
+        toast('Print function not loaded. Please refresh the page.', 'error');
       }
     });
   }
@@ -8264,83 +8527,60 @@ document.addEventListener('DOMContentLoaded', () => {
   if (deleteBtn) {
     deleteBtn.addEventListener('click', function(e) {
       e.preventDefault();
-      console.log('Delete button clicked');
-      console.log('deleteSelectedTags type:', typeof window.deleteSelectedTags);
       if (typeof window.deleteSelectedTags === 'function') {
         window.deleteSelectedTags();
       } else {
-        console.error('deleteSelectedTags is not available');
         toast('Delete function not loaded. Please refresh the page.', 'error');
       }
     });
   }
 
-  // Log all exported functions for debugging
-  console.log('Window exports check:');
-  console.log('- downloadSelectedTags:', typeof window.downloadSelectedTags);
-  console.log('- deleteSelectedTags:', typeof window.deleteSelectedTags);
-  console.log('- exportPDFReport:', typeof window.exportPDFReport);
-  console.log('- toggleDark:', typeof window.toggleDark);
-  console.log('- showNotif:', typeof window.showNotif);
-  console.log('- filterTags:', typeof window.filterTags);
-  console.log('- handleDragOver:', typeof window.handleDragOver);
-  console.log('- clearBulk:', typeof window.clearBulk);
-  console.log('- downloadTemplate:', typeof window.downloadTemplate);
-  console.log('- getTagStats:', typeof window.getTagStats);
-  console.log('- updateDashboard:', typeof window.updateDashboard);
-  console.log('- toggleSelectVisible:', typeof window.toggleSelectVisible);
-  console.log('- clearTagSelection:', typeof window.clearTagSelection);
-  console.log('- refreshTagDataViews:', typeof window.refreshTagDataViews);
-
 });
 
 
 
+let inFlightRestore = null;
+
 async function restoreSession(){
 
-  console.log('Starting session restore...');
+  if (inFlightRestore) return inFlightRestore;
 
-  // Try to restore Supabase session
-  try {
-    const sb = KSGSupabase.getClient();
-    if (sb) {
-      const { data: { session }, error } = await sb.auth.getSession();
-      if (error) {
-        console.warn('Failed to get session:', error.message);
-        // Show login screen if session error
-        document.getElementById('auth-screen').style.display = 'flex';
-        document.getElementById('app').style.display = 'none';
-        return;
-      }
-
-      if (session?.user) {
-        console.log('Found active Supabase session, restoring user...');
-        await setUserFromSession(session.user);
-        console.log('User session restored:', STATE.user.email);
-        
-        // Check if user status is active
-        if (STATE.user.status !== 'active') {
-          console.log('User status not active:', STATE.user.status);
-          await sb.auth.signOut();
-          STATE.user = null;
+  inFlightRestore = (async () => {
+    try {
+      const sb = KSGSupabase.getClient();
+      if (sb) {
+        const { data: { session }, error } = await sb.auth.getSession();
+        if (error) {
           document.getElementById('auth-screen').style.display = 'flex';
           document.getElementById('app').style.display = 'none';
           return;
         }
 
-        // Initialize app with restored session
-        initApp(true);
-        return;
-      }
-    }
-  } catch (e) {
-    console.warn('Failed to restore session:', e.message);
-  }
+        if (session?.user) {
+          await setUserFromSession(session.user);
+          if (STATE.user.status !== 'active') {
+            await sb.auth.signOut();
+            STATE.user = null;
+            document.getElementById('auth-screen').style.display = 'flex';
+            document.getElementById('app').style.display = 'none';
+            return;
+          }
 
-  // No active session, show login screen
-  console.log('No active session, showing login screen');
-  document.getElementById('auth-screen').style.display = 'flex';
-  document.getElementById('app').style.display = 'none';
+          initApp(true);
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to restore session:', e.message);
+    }
+
+    document.getElementById('auth-screen').style.display = 'flex';
+    document.getElementById('app').style.display = 'none';
+  })().finally(() => {
+    inFlightRestore = null;
+  });
+
+  return inFlightRestore;
 
 }
 
@@ -8428,11 +8668,19 @@ async function saveSettings(){
 
 
 
+function applyThemeAppearance(){
+  const isDark = !!STATE.settings.darkMode;
+  document.documentElement.style.setProperty('--ksg-light', isDark ? '#1a2535' : '#EEF2F7');
+  document.body.style.background = isDark ? '#0d1b2a' : '';
+  const darkTgl = document.getElementById('tgl-dark');
+  if (darkTgl) darkTgl.classList.toggle('on', isDark);
+}
+
 function applySettings(){
 
   document.getElementById('pt-orgname').textContent=(STATE.settings.org||'KENYA SCHOOL OF GOVERNMENT').toUpperCase();
 
-  if(STATE.settings.darkMode) document.documentElement.style.setProperty('--ksg-light','#1a2535');
+  applyThemeAppearance();
 
   document.getElementById('set-org').value=STATE.settings.org;
 
@@ -8442,7 +8690,7 @@ function applySettings(){
 
   document.getElementById('set-gov').value=STATE.settings.gov;
 
-  const settingsKeys = ['dark','qr','email','dup','log'];
+  const settingsKeys = ['qr','email','dup','log'];
   for(let i = 0; i < settingsKeys.length; i++){
     const k = settingsKeys[i];
     const el = document.getElementById('tgl-'+k);
@@ -8453,17 +8701,31 @@ function applySettings(){
 
 
 
-function toggleSetting(el,key){ el.classList.toggle('on'); STATE.settings[key]=el.classList.contains('on'); saveLocal(); KSGDb.upsertSettings(STATE.settings).catch(()=>{}); }
+function toggleSetting(el,key){
+  el.classList.toggle('on');
+  const enabled = el.classList.contains('on');
+  if (key === 'dark') {
+    STATE.settings.darkMode = enabled;
+    applyThemeAppearance();
+    toast(enabled ? 'Dark mode on 🌙' : 'Light mode on ☀️');
+  } else {
+    STATE.settings[key] = enabled;
+  }
+  saveLocal();
+  KSGDb.upsertSettings(STATE.settings).catch(()=>{});
+}
 
 
 
 function toggleDark(){
 
-  STATE.settings.darkMode=!STATE.settings.darkMode; saveLocal();
+  STATE.settings.darkMode=!STATE.settings.darkMode;
+
+  applyThemeAppearance();
+
+  saveLocal();
 
   KSGDb.upsertSettings(STATE.settings).catch(()=>{});
-
-  document.body.style.background=STATE.settings.darkMode?'#0d1b2a':'';
 
   toast(STATE.settings.darkMode?'Dark mode on 🌙':'Light mode on ☀️');
 
@@ -8701,8 +8963,6 @@ async function createUserManual(){
 
         toast('Email rate limit exceeded. Please disable email confirmation in Supabase Dashboard or create user via Supabase Dashboard directly.', 'error');
 
-        alert('Email Rate Limit Exceeded\n\nTo create users without email limits:\n1. Go to Supabase Dashboard\n2. Authentication → Email\n3. Disable "Confirm email"\n4. Or create user directly in Supabase Dashboard → Authentication → Users');
-
       } else {
 
         toast('Failed to create user: ' + authError.message, 'error');
@@ -8715,18 +8975,13 @@ async function createUserManual(){
 
     
 
-    // Wait a moment for the trigger to create the profile
-
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    
-
-    // Update the profile to set status to 'active' immediately
-
     if(authData.user){
-
-      await KSGDb.updateUserStatus(authData.user.id, 'active');
-
+      try {
+        await KSGDb.updateUserStatus(authData.user.id, 'active');
+      } catch (_) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        await KSGDb.updateUserStatus(authData.user.id, 'active');
+      }
     }
 
     
@@ -8769,9 +9024,10 @@ function globalSearch(q){
 
     globalSearchTimer = 0;
 
-    gotoPage('manage',document.querySelectorAll('.nav-item')[2]);
-
-    setTimeout(()=>{ document.querySelector('#page-manage .search-box input').value=q; filterTags(q); },60);
+    const searchInput = document.querySelector('#page-manage .search-box input');
+    if (searchInput) searchInput.value = q;
+    STATE.currentPage = 1;
+    gotoPage('manage', document.querySelectorAll('.nav-item')[2]);
 
   }, 80);
 
@@ -8811,32 +9067,7 @@ load();
 
 // Init preview date
 
-document.getElementById('pt-date').textContent=new Date().toLocaleDateString('en-GB');
-
-// Supabase credentials are hardcoded in supabase-config.js
-
-// Ensure Supabase library is loaded before initializing
-
-if(window.supabase && window.supabase.createClient){
-
-  KSGSupabase.init();
-
-  console.log('Supabase initialized successfully');
-
-}else{
-
-  console.error('Supabase library not loaded. Check CDN connection.');
-
-}
-
-// Mandatory Login: Users must always log in
-
-(async function bootAuth(){
-
-  // Try to restore session on page refresh
-  await restoreSession();
-
-})();
+document.getElementById('pt-date').textContent = formatDateGB(new Date());
 
 // Init bulk gen actions visibility
 
@@ -9164,7 +9395,7 @@ if(STATE.settings.darkMode) document.body.style.background='#0d1b2a';
 
   const TAG_W = 510, TAG_H = 317;
 
-  let dragId=null, ox=0, oy=0;
+  let dragId=null, ox=0, oy=0, dragRect=null, dragSx=1, dragSy=1;
   let dragThrottle = null;
 
   function startDrag(id, clientX, clientY){
@@ -9173,10 +9404,11 @@ if(STATE.settings.darkMode) document.body.style.background='#0d1b2a';
     dragId = id;
     if (id.startsWith('pt-cline-')) window.SELECTED_CUSTOM_LINE_ID = id;
     $('sp-target').value = id; loadUI();
-    const r = tag.getBoundingClientRect();
-    const sx = TAG_W/r.width, sy = TAG_H/r.height;
-    ox = (clientX - r.left)*sx - s.left;
-    oy = (clientY - r.top)*sy - s.top;
+    dragRect = tag.getBoundingClientRect();
+    dragSx = TAG_W / (dragRect.width || TAG_W);
+    dragSy = TAG_H / (dragRect.height || TAG_H);
+    ox = (clientX - dragRect.left)*dragSx - s.left;
+    oy = (clientY - dragRect.top)*dragSy - s.top;
   }
 
   function bindCustomLineDrag(){
@@ -9203,20 +9435,20 @@ if(STATE.settings.darkMode) document.body.style.background='#0d1b2a';
     function moveDrag(clientX, clientY){
       if(!dragId) return;
       const s = getStyleObj(dragId); if(!s) return;
-      const r = tag.getBoundingClientRect();
-      const sx = TAG_W/r.width, sy = TAG_H/r.height;
-      let nx = (clientX - r.left)*sx - ox;
-      let ny = (clientY - r.top)*sy - oy;
+      const r = dragRect || tag.getBoundingClientRect();
+      let nx = (clientX - r.left)*dragSx - ox;
+      let ny = (clientY - r.top)*dragSy - oy;
       nx = Math.max(0, Math.min(TAG_W, nx));
       ny = Math.max(0, Math.min(TAG_H, ny));
       s.left = Math.round(nx);
       s.top = Math.round(ny);
       apply(dragId);
-      if(dragThrottle) cancelAnimationFrame(dragThrottle);
-      dragThrottle = requestAnimationFrame(() => {
-        if($('sp-target').value===dragId) loadUI();
-        dragThrottle = null;
-      });
+      if(!dragThrottle) {
+        dragThrottle = requestAnimationFrame(() => {
+          dragThrottle = null;
+          if(dragId && $('sp-target').value===dragId) loadUI();
+        });
+      }
     }
 
     Object.keys(state).forEach(id=>{
@@ -9245,8 +9477,8 @@ if(STATE.settings.darkMode) document.body.style.background='#0d1b2a';
       moveDrag(e.touches[0].clientX, e.touches[0].clientY);
     }, { passive: false });
 
-    document.addEventListener('mouseup', ()=>{ dragId=null; });
-    document.addEventListener('touchend', ()=>{ dragId=null; });
+    document.addEventListener('mouseup', ()=>{ dragId=null; dragRect=null; });
+    document.addEventListener('touchend', ()=>{ dragId=null; dragRect=null; });
 
   }
 

@@ -10,7 +10,8 @@ window.KSGDb = (function () {
     userStats: null,
     timestamp: null
   };
-  const CACHE_DURATION = 30000; // 30 seconds
+  let inFlightLoadAll = null;
+  const CACHE_DURATION = 60000; // 60 seconds
 
   function db() {
     return window.KSGSupabase.getClient();
@@ -140,8 +141,8 @@ window.KSGDb = (function () {
     return stats;
   }
 
-  async function loadAll() {
-    if (isCacheValid() && cache.tags && cache.logs && cache.settings && cache.userStats) {
+  async function loadAll(forceRefresh = false) {
+    if (!forceRefresh && isCacheValid() && cache.tags && cache.logs && cache.settings && cache.userStats) {
       return {
         tags: cache.tags,
         logs: cache.logs,
@@ -150,35 +151,44 @@ window.KSGDb = (function () {
       };
     }
 
+    if (inFlightLoadAll) return inFlightLoadAll;
+
     const sb = db();
     if (!sb) throw new Error('Supabase not configured');
 
-    const [tagsRes, logsRes, settingsRes, userStats] = await Promise.all([
-      sb.from('tags').select('*').order('date_generated', { ascending: false }),
-      sb.from('activity_logs').select('*').order('time', { ascending: false }).limit(200),
-      sb.from('app_settings').select('*').eq('id', 'default').maybeSingle(),
-      getActiveUsersStats().catch(() => null),
-    ]);
+    inFlightLoadAll = (async () => {
+      try {
+        const [tagsRes, logsRes, settingsRes, userStats] = await Promise.all([
+          sb.from('tags').select('*').order('date_generated', { ascending: false }),
+          sb.from('activity_logs').select('*').order('time', { ascending: false }).limit(200),
+          sb.from('app_settings').select('*').eq('id', 'default').maybeSingle(),
+          getActiveUsersStats().catch(() => null),
+        ]);
 
-    if (tagsRes.error) throw tagsRes.error;
-    if (logsRes.error) throw logsRes.error;
-    if (settingsRes.error) throw settingsRes.error;
+        if (tagsRes.error) throw tagsRes.error;
+        if (logsRes.error) throw logsRes.error;
+        if (settingsRes.error) throw settingsRes.error;
 
-    const result = {
-      tags: (tagsRes.data || []).map(mapTag),
-      logs: (logsRes.data || []).map(mapLog),
-      settings: mapSettings(settingsRes.data),
-      userStats: userStats || { totalActive: 0, newThisWeek: 0, pendingCount: 0 },
-    };
-    
-    // Update cache
-    cache.tags = result.tags;
-    cache.logs = result.logs;
-    cache.settings = result.settings;
-    cache.userStats = result.userStats;
-    cache.timestamp = Date.now();
-    
-    return result;
+        const result = {
+          tags: (tagsRes.data || []).map(mapTag),
+          logs: (logsRes.data || []).map(mapLog),
+          settings: mapSettings(settingsRes.data),
+          userStats: userStats || { totalActive: 0, newThisWeek: 0, pendingCount: 0 },
+        };
+
+        cache.tags = result.tags;
+        cache.logs = result.logs;
+        cache.settings = result.settings;
+        cache.userStats = result.userStats;
+        cache.timestamp = Date.now();
+
+        return result;
+      } finally {
+        inFlightLoadAll = null;
+      }
+    })();
+
+    return inFlightLoadAll;
   }
 
   async function insertTag(tag, userEmail, userId) {
@@ -194,8 +204,10 @@ window.KSGDb = (function () {
       ({ data, error } = await sb.from('tags').insert(rowWithoutPicture).select('*').single());
     }
     if (error) throw error;
-    invalidateCache();
-    return mapTag(data);
+    const mapped = mapTag(data);
+    if (Array.isArray(cache.tags)) cache.tags.unshift(mapped);
+    cache.timestamp = Date.now();
+    return mapped;
   }
 
   async function insertTags(tags, userEmail, userId) {
@@ -207,8 +219,10 @@ window.KSGDb = (function () {
       ({ data, error } = await sb.from('tags').insert(rowsWithoutPicture).select('*'));
     }
     if (error) throw error;
-    invalidateCache();
-    return (data || []).map(mapTag);
+    const mapped = (data || []).map(mapTag);
+    if (Array.isArray(cache.tags)) cache.tags.unshift(...mapped);
+    cache.timestamp = Date.now();
+    return mapped;
   }
 
   async function updateTag(tag) {
@@ -229,53 +243,63 @@ window.KSGDb = (function () {
       .select('*')
       .single();
     if (error) throw error;
-    invalidateCache();
-    return mapTag(data);
+    const mapped = mapTag(data);
+    if (Array.isArray(cache.tags)) {
+      const idx = cache.tags.findIndex((item) => String(item.id) === String(mapped.id));
+      if (idx !== -1) cache.tags[idx] = mapped;
+    }
+    cache.timestamp = Date.now();
+    return mapped;
   }
 
   async function deleteTag(id) {
     const sb = db();
     const { error } = await sb.from('tags').delete().eq('id', id);
     if (error) throw error;
-    invalidateCache();
+    if (Array.isArray(cache.tags)) {
+      cache.tags = cache.tags.filter((item) => String(item.id) !== String(id));
+    }
   }
 
   async function deleteTags(ids) {
     const sb = db();
-    console.log('Deleting tags with IDs:', ids);
-    
-    // Ensure ids is a valid non-empty array
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new Error('No tag IDs provided for deletion');
     }
-    
     const { error } = await sb.from('tags').delete().in('id', ids);
-    if (error) {
-      console.error('Supabase delete error:', error);
-      throw error;
+    if (error) throw error;
+    if (Array.isArray(cache.tags)) {
+      const idSet = new Set(ids.map(String));
+      cache.tags = cache.tags.filter((item) => !idSet.has(String(item.id)));
     }
-    
-    invalidateCache();
-    console.log('Successfully deleted tags');
   }
 
   async function deleteAllTags() {
     const sb = db();
     const { error } = await sb.from('tags').delete().neq('id', '00000000-0000-0000-0000-000000000000');
     if (error) throw error;
-    invalidateCache();
+    cache.tags = [];
   }
 
   async function insertLog(msg, userEmail, userId, action = 'general') {
     const sb = db();
-    const { error } = await sb.from('activity_logs').insert({
+    const payload = {
       msg,
       user_email: userEmail || 'system',
       time: new Date().toISOString(),
       action: action,
       user_id: (userId && userId !== 'system') ? userId : null,
-    });
+    };
+    let { error } = await sb.from('activity_logs').insert(payload);
+    if (error && /(action|user_id)/i.test(error.message || '')) {
+      ({ error } = await sb.from('activity_logs').insert({
+        msg: payload.msg,
+        user_email: payload.user_email,
+        time: payload.time,
+      }));
+    }
     if (error) throw error;
+    cache.logs = null;
   }
 
   async function getLogs(limit = 200) {
@@ -296,6 +320,7 @@ window.KSGDb = (function () {
     const sb = db();
     const { error } = await sb.from('activity_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000');
     if (error) throw error;
+    cache.logs = null;
   }
 
   async function upsertSettings(settings) {
@@ -306,7 +331,9 @@ window.KSGDb = (function () {
       .select('*')
       .single();
     if (error) throw error;
-    return mapSettings(data);
+    const mapped = mapSettings(data);
+    cache.settings = mapped;
+    return mapped;
   }
 
   async function getProfile(userId) {
@@ -319,13 +346,13 @@ window.KSGDb = (function () {
   async function insertProfile(userId, fullName, email, role = 'admin') {
     const sb = db();
     const dbRole = role === 'user' ? 'admin' : role;
-    const { data, error } = await sb.from('profiles').insert({
+    const { data, error } = await sb.from('profiles').upsert({
       id: userId,
       full_name: fullName,
       email: email,
       role: dbRole,
       status: 'pending'
-    }).select().single();
+    }, { onConflict: 'id' }).select().single();
     if (error) throw error;
     return data;
   }
