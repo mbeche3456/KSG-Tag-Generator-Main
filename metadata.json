@@ -1,0 +1,5 @@
+{
+  "name": "KSG Tag Generator System",
+  "description": "Official ID tag generation, management, bulk import, and PDF/PNG export system for Kenya School of Government.",
+  "requestFramePermissions": []
+}
