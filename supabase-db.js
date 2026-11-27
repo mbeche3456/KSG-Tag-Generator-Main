@@ -122,23 +122,41 @@ window.KSGDb = (function () {
     return row;
   }
 
-  async function getActiveUsersStats() {
+  let userStatsAt = 0;
+  let inFlightUserStats = null;
+
+  async function getActiveUsersStats(force = false) {
+    if (!force && cache.userStats && (Date.now() - userStatsAt) < 30000) {
+      return cache.userStats;
+    }
+    if (inFlightUserStats) return inFlightUserStats;
+
     const sb = db();
     if (!sb) return { totalActive: 0, newThisWeek: 0, pendingCount: 0 };
-    const { data, error } = await sb.from('profiles').select('id, status, created_at');
-    if (error) throw error;
-    const rows = data || [];
-    const activeRows = rows.filter(r => !r.status || r.status === 'active');
-    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const newThisWeek = activeRows.filter(r => r.created_at && new Date(r.created_at).getTime() >= weekAgo).length;
-    const pendingCount = rows.filter(r => r.status === 'pending').length;
-    const stats = {
-      totalActive: activeRows.length,
-      newThisWeek,
-      pendingCount,
-    };
-    cache.userStats = stats;
-    return stats;
+
+    inFlightUserStats = (async () => {
+      try {
+        const { data, error } = await sb.from('profiles').select('id, status, created_at');
+        if (error) throw error;
+        const rows = data || [];
+        const activeRows = rows.filter(r => !r.status || r.status === 'active');
+        const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        const newThisWeek = activeRows.filter(r => r.created_at && new Date(r.created_at).getTime() >= weekAgo).length;
+        const pendingCount = rows.filter(r => r.status === 'pending').length;
+        const stats = {
+          totalActive: activeRows.length,
+          newThisWeek,
+          pendingCount,
+        };
+        cache.userStats = stats;
+        userStatsAt = Date.now();
+        return stats;
+      } finally {
+        inFlightUserStats = null;
+      }
+    })();
+
+    return inFlightUserStats;
   }
 
   async function loadAll(forceRefresh = false) {

@@ -23,6 +23,15 @@ function sendCompressedAsset(req, res, filePath) {
 
   try {
     const stat = fs.statSync(filePath);
+    const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+    const isHtml = filePath.endsWith('.html');
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', isHtml ? 'no-cache' : 'public, max-age=300, must-revalidate');
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return true;
+    }
+
     const cacheKey = `${filePath}:${encoding}:${stat.mtimeMs}`;
     let payload = compressedCache.get(cacheKey);
     if (!payload) {
@@ -45,11 +54,9 @@ function sendCompressedAsset(req, res, filePath) {
       '.csv': 'text/csv; charset=utf-8',
       '.txt': 'text/plain; charset=utf-8',
     };
-    const isHtml = ext === '.html';
     res.setHeader('Content-Type', contentTypes[ext] || 'application/octet-stream');
     res.setHeader('Content-Encoding', encoding);
     res.setHeader('Vary', 'Accept-Encoding');
-    res.setHeader('Cache-Control', isHtml ? 'no-cache' : 'public, max-age=300, must-revalidate');
     res.send(payload);
     return true;
   } catch (_) {
